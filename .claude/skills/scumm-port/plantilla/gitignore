@@ -1,0 +1,4 @@
+target/
+web/dist/
+# Si los datos del juego no se publican, descomenta:
+# web/data/

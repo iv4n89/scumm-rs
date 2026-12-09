@@ -1,0 +1,21 @@
+[package]
+name = "{{CRATE}}"
+version = "0.1.0"
+edition = "2021"
+license = "GPL-2.0-or-later"
+description = "{{TITULO}} (SCUMM v2, DOS) en el navegador, sobre el motor scumm-rs"
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+# Motor: https://github.com/iv4n89/scumm-rs (la version exacta queda en
+# Cargo.lock). Mientras se desarrolla, path = "<clon>/crates/scumm-v2".
+scumm-v2 = { git = "https://github.com/iv4n89/scumm-rs" }
+
+[profile.release]
+opt-level = "z"
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true

@@ -38,8 +38,31 @@ crates/
   scumm-sound      altavoz interno / PCjr
   scumm-actor      cajas de paso y movimiento de actores
   scumm-v2         el motor, las exportaciones WASM y la plantilla web (web/)
-tools/             decodificador de .LFL y referencia de opcodes
+tools/             herramientas para portar y probar (ver abajo)
+prompts/           prompt para encargar un port a un agente
+.claude/skills/    skill scumm-port: el proceso de port paso a paso
 ```
+
+## Portar con un agente
+
+`prompts/portar-juego.md` es un prompt para rellenar y mandar a Claude Code,
+lanzado desde un clon de este repositorio. Con la skill
+`.claude/skills/scumm-port/` el agente identifica los datos, crea el
+repositorio del port desde una plantilla, adapta el motor detrás de
+`GameProfile` si hace falta, lo prueba en Node y en el navegador y lo
+publica en GitHub Pages. La skill recoge lo aprendido con Maniac Mansion y
+las diferencias conocidas de ScummVM entre Maniac y Zak.
+
+## Herramientas
+
+* `tools/play.mjs`: juega una secuencia de acciones contra el `.wasm` de un
+  port, en Node y sin navegador (clics, teclas, capturas, variables,
+  objetos, guardar y cargar, traza de opcodes).
+* `tools/rooms.mjs`: carga cada sala, guarda una captura y detecta caídas.
+* `tools/lfl_decode.py`: descifra los `.LFL` para inspeccionarlos.
+* `tools/dump_script.py`: volcado hexadecimal de un guion global.
+* `tools/opcodes_v2_reference.md`: referencia de opcodes v2 transcrita de
+  ScummVM.
 
 ## Hacer un port
 
@@ -73,14 +96,15 @@ strip = true
 
 **2. `src/lib.rs`: el perfil de juego**
 
-Recoge lo que no está en los datos del juego. Todos los campos son opcionales
-salvo el título, y los textos van sin tildes porque la fuente del juego no
-las tiene.
+Recoge lo que no está en los datos del juego. Con
+`..GameProfile::DEFAULT` basta con el idioma y el título; los textos van sin
+tildes porque la fuente del juego no las tiene.
 
 ```rust
-use scumm_v2::{DeadEnd, Engine, GameProfile};
+use scumm_v2::{DeadEnd, Engine, GameProfile, Language};
 
 static PROFILE: GameProfile = GameProfile {
+    language: Language::English,      // fuente y preposiciones de la frase
     title: "ZAK MCKRACKEN",
     party_label: "Personajes",
     party: &[1, 2, 3, 4],             // actores jugables (VAR_EGO)

@@ -51,8 +51,9 @@
 //! y `loadCharset` es un stub, así que no hay charset 1 ni variantes por
 //! id. `Font::v2()` es la fuente por defecto (charset 0), la que usan el área
 //! de verbos y los textos del juego. Las variantes por idioma de ScummVM
-//! (alemán, francés, italiano, español, catalán, ruso y hebreo, que parchean
-//! glifos sobre esta misma tabla) no están portadas.
+//! (alemán, francés, italiano, catalán, ruso y hebreo, que parchean glifos
+//! sobre esta misma tabla) no están portadas; la española sí:
+//! `Font::v2_spanish()`.
 
 #![forbid(unsafe_code)]
 
@@ -141,6 +142,20 @@ impl Font {
     pub fn v2() -> Font {
         Font {
             data: &fontdata::V2_FONT_DATA,
+            height: GLYPH_HEIGHT,
+            width: GLYPH_WIDTH,
+        }
+    }
+
+    /// La fuente v2 de la versión española (ScummVM `spanishCharsetDataV2`).
+    ///
+    /// Sustituye `$ % ' = [ \\ ] { | } ~` con los mismos glifos que la tabla
+    /// alemana de ScummVM (diéresis, ß, ©...). El texto de Maniac Mansion V2 en
+    /// español no usa acentos ni ñ, así que en la práctica solo cambia el
+    /// apóstrofo.
+    pub fn v2_spanish() -> Font {
+        Font {
+            data: &fontdata::V2_FONT_DATA_ES,
             height: GLYPH_HEIGHT,
             width: GLYPH_WIDTH,
         }

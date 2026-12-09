@@ -2,15 +2,19 @@
 // que quepa) con efecto CRT opcional en WebGL. Sin WebGL se dibuja con
 // canvas 2D y sin CRT.
 //
+// El alto del fotograma puede pasar de 200 (pantalla alta, layout.rs del
+// motor); el ancho siempre es 320.
+//
 // createView(canvas) devuelve:
-//   draw(rgba)            sube y pinta un fotograma RGBA de 320x200
+//   draw(rgba, h)         sube y pinta un fotograma RGBA de 320xh
 //   toLogical(cx, cy)     coordenadas de cliente -> pixel logico (o null)
 //   setOptions({crt})
 //   hasCrt                si hay WebGL (si no, crt no hace nada)
 'use strict';
 
 const VIEW_W = 320;
-const VIEW_H = 200;
+const VIEW_H_BASE = 200;
+let VIEW_H = VIEW_H_BASE;
 
 // Curvatura del tubo: desplaza hacia fuera segun la distancia al centro.
 // La misma funcion en el shader y para el raton.
@@ -39,6 +43,7 @@ precision mediump float;
 uniform sampler2D tex;
 uniform float crt;
 uniform float linePx;   // pixeles de pantalla por linea del juego
+uniform float lines;    // lineas del fotograma
 varying vec2 uv;
 
 vec2 curve(vec2 p) {
@@ -65,7 +70,7 @@ void main() {
            + texture2D(tex, q + px * 0.6).rgb * 0.15;
   // Lineas de barrido: solo si hay sitio para verlas sin moire.
   float scan = clamp((linePx - 1.5) / 2.0, 0.0, 1.0) * 0.4;
-  float line = sin(fract(q.y * ${VIEW_H}.0) * 3.14159);
+  float line = sin(fract(q.y * lines) * 3.14159);
   col *= 1.0 - scan + scan * line;
   // Mascara de fosforo por columna de pantalla.
   float m = mod(gl_FragCoord.x, 3.0);
@@ -116,6 +121,8 @@ function createView(canvas) {
     || canvas.getContext('experimental-webgl');
   let uCrt = null;
   let uLinePx = null;
+  let uLines = null;
+  let texH = 0;
   if (gl !== null) {
     const shader = (type, src) => {
       const s = gl.createShader(type);
@@ -142,7 +149,7 @@ function createView(canvas) {
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
-    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, VIEW_W, VIEW_H, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+    uLines = gl.getUniformLocation(prog, 'lines');
     uCrt = gl.getUniformLocation(prog, 'crt');
     uLinePx = gl.getUniformLocation(prog, 'linePx');
   }
@@ -161,9 +168,23 @@ function createView(canvas) {
     image = smallCtx.createImageData(VIEW_W, VIEW_H);
   }
 
-  function draw(rgba) {
+  // Alto que tendria el fotograma para llenar el lienzo a todo lo ancho
+  // (200 si la pantalla es 16:10 o mas ancha).
+  function wantedHeight() {
+    const cw = canvas.clientWidth || 1;
+    const ch = canvas.clientHeight || 1;
+    return Math.max(VIEW_H_BASE, Math.floor(VIEW_W * ch / cw));
+  }
+
+  function draw(rgba, h) {
+    VIEW_H = h;
     layout();
     if (gl !== null) {
+      if (texH !== h) {
+        gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, VIEW_W, h, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+        texH = h;
+      }
+      gl.uniform1f(uLines, h);
       gl.viewport(0, 0, canvas.width, canvas.height);
       gl.clearColor(0, 0, 0, 1);
       gl.clear(gl.COLOR_BUFFER_BIT);
@@ -173,6 +194,10 @@ function createView(canvas) {
       gl.uniform1f(uLinePx, rect.h / VIEW_H);
       gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
       return;
+    }
+    if (image.height !== h) {
+      small.height = h;
+      image = smallCtx.createImageData(VIEW_W, h);
     }
     image.data.set(rgba);
     smallCtx.putImageData(image, 0, 0);
@@ -186,5 +211,5 @@ function createView(canvas) {
     Object.assign(opts, o);
   }
 
-  return { draw, toLogical, setOptions, hasCrt: gl !== null };
+  return { draw, toLogical, setOptions, wantedHeight, hasCrt: gl !== null };
 }

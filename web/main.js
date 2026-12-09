@@ -2,7 +2,6 @@
 'use strict';
 
 const SCREEN_W = 320;
-const SCREEN_H = 200;
 const LAST_LFL = 53;
 const TICKS_PER_SECOND = 60;
 const SAMPLE_RATE = 22050;
@@ -485,9 +484,12 @@ async function boot() {
     if (ex.mm_dead_end() >= 0 && navigator.vibrate) navigator.vibrate(200);
     pollUiActions();
 
+    // Pantalla alta (layout.rs): el motor reparte el alto que sobre.
+    ex.mm_set_screen_height(view.wantedHeight());
     const ptr = ex.mm_render();
+    const h = ex.mm_screen_height();
     // La memoria puede crecer entre frames: hay que rehacer la vista.
-    view.draw(new Uint8Array(ex.memory.buffer, ptr, SCREEN_W * SCREEN_H * 4));
+    view.draw(new Uint8Array(ex.memory.buffer, ptr, SCREEN_W * h * 4), h);
 
     if (now >= syncAt) {
       syncSlots();

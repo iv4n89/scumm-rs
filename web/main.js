@@ -462,7 +462,7 @@ async function boot() {
     last = now;
     let ticks = 0;
     while (debt >= tickMs && ticks < 5) {
-      ex.mm_tick();
+      for (let k = 0; k < (fastForward ? FF_SPEED : 1); k++) ex.mm_tick();
       debt -= tickMs;
       ticks++;
     }
@@ -611,6 +611,103 @@ function rewind() {
   setMsg(secs < 0 ? 'no hay nada a lo que volver' : 'has vuelto ' + secs + ' s atrás');
 }
 
+// --- avance rapido -------------------------------------------------------
+// Mientras se mantiene Ctrl o el boton, el juego corre a FF_SPEED (para
+// paseos largos y escenas ya vistas). El sonido sigue a velocidad normal.
+const FF_SPEED = 4;
+let fastForward = false;
+
+function setFastForward(on) {
+  fastForward = on;
+  document.getElementById('btn-ff').classList.toggle('on', on);
+}
+
+window.addEventListener('keydown', (e) => { if (e.key === 'Control') setFastForward(true); });
+window.addEventListener('keyup', (e) => { if (e.key === 'Control') setFastForward(false); });
+window.addEventListener('blur', () => setFastForward(false));
+
+// --- panel de chavales (kids.rs) -----------------------------------------
+
+function renderKids() {
+  const panel = document.getElementById('kids');
+  if (panel.hidden || ex === null) return;
+  const len = ex.mm_kids_report();
+  const text = new TextDecoder('latin1').decode(new Uint8Array(ex.memory.buffer, ex.mm_report_ptr(), len));
+  panel.replaceChildren();
+  for (const line of text.split('\n')) {
+    if (!line) continue;
+    const [, name, room, cur, items] = line.split('\t');
+    const h = document.createElement('h3');
+    h.textContent = name;
+    if (cur === '1') h.className = 'cur';
+    const p = document.createElement('p');
+    const r = document.createElement('span');
+    r.className = 'room';
+    r.textContent = room;
+    p.append(r, document.createElement('br'), items ? items.split('|').join(', ') : 'no lleva nada');
+    panel.append(h, p);
+  }
+  if (!panel.childElementCount) panel.textContent = 'Aún no hay chavales en juego.';
+}
+
+// --- exportar e importar partidas ----------------------------------------
+// Un archivo JSON con todos los huecos (incluido el autoguardado), en el
+// mismo base64 que se usa en localStorage.
+
+const EXPORT_FORMAT = 'maniac-mansion-v2-partidas';
+const games = (n) => n === 1 ? '1 partida' : n + ' partidas';
+
+function exportSaves() {
+  syncSlots();
+  const slots = {};
+  for (let n = 0; n < NUM_SLOTS; n++) {
+    const text = localStorage.getItem(SLOT_KEY(n));
+    if (text) slots[n] = text;
+  }
+  if (!Object.keys(slots).length) {
+    setMsg('no hay partidas guardadas que exportar');
+    return;
+  }
+  const blob = new Blob([JSON.stringify({ format: EXPORT_FORMAT, version: 1, slots })], { type: 'application/json' });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = 'maniac-mansion-partidas-' + new Date().toISOString().slice(0, 10) + '.json';
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 10000);
+  setMsg(games(Object.keys(slots).length) + ' exportada' + (Object.keys(slots).length === 1 ? '' : 's'));
+}
+
+async function importSaves(file) {
+  let data;
+  try {
+    data = JSON.parse(await file.text());
+  } catch {
+    data = null;
+  }
+  if (!data || data.format !== EXPORT_FORMAT || typeof data.slots !== 'object') {
+    setMsg('ese archivo no es una exportación de partidas');
+    return;
+  }
+  let count = 0;
+  for (const [key, text] of Object.entries(data.slots)) {
+    const n = Number(key);
+    if (!Number.isInteger(n) || n < 0 || n >= NUM_SLOTS || typeof text !== 'string') continue;
+    let blob;
+    try {
+      blob = b64decode(text);
+    } catch {
+      continue;
+    }
+    const ptr = ex.mm_alloc(blob.length);
+    new Uint8Array(ex.memory.buffer, ptr, blob.length).set(blob);
+    if (ex.mm_slot_set(n) !== 0) continue;
+    localStorage.setItem(SLOT_KEY(n), text);
+    slotLen[n] = blob.length;
+    count++;
+  }
+  setMsg(games(count) + ' importada' + (count === 1 ? '' : 's') + ' (Cargar para jugar)');
+}
+
 function releaseHints() {
   if (ex !== null) ex.mm_key_hints(0);
 }
@@ -643,6 +740,27 @@ function installViewOptions() {
 
 function installUi() {
   installViewOptions();
+  const btnFf = document.getElementById('btn-ff');
+  btnFf.addEventListener('pointerdown', (e) => { btnFf.setPointerCapture(e.pointerId); setFastForward(true); });
+  btnFf.addEventListener('pointerup', () => setFastForward(false));
+  btnFf.addEventListener('pointercancel', () => setFastForward(false));
+  btnFf.addEventListener('contextmenu', (e) => e.preventDefault());
+
+  const btnKids = document.getElementById('btn-kids');
+  btnKids.addEventListener('click', () => {
+    const panel = document.getElementById('kids');
+    panel.hidden = !panel.hidden;
+    renderKids();
+  });
+  setInterval(renderKids, 500);
+
+  document.getElementById('btn-export').addEventListener('click', exportSaves);
+  const fileInput = document.getElementById('import-file');
+  document.getElementById('btn-import').addEventListener('click', () => fileInput.click());
+  fileInput.addEventListener('change', () => {
+    if (fileInput.files.length) importSaves(fileInput.files[0]);
+    fileInput.value = '';
+  });
   const btnRewind = document.getElementById('btn-rewind');
   btnRewind.addEventListener('click', rewind);
   setInterval(() => {

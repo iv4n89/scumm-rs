@@ -1,25 +1,3 @@
-<task_output status="succeeded">
-<task_output_cursor next_offset="65536" truncated="true" />
-Voy a inspeccionar el árbol de referencia de ScummVM y localizar los ficheros clave; luego leeré las tablas de opcodes y las implementaciones concretas.
-Leo ahora `script_v2.cpp` completo junto con las cabeceras v2/v5 para tener la tabla de opcodes y las constantes.
-Sigo con el resto de `script_v2.cpp` (701–1718), que contiene la mayoría de los `o2_*` que necesitas transcritos.
-Ahora localizo las líneas exactas de las funciones `o5_*` que necesito en `script_v5.cpp`, y las constantes en las cabeceras.
-Extraigo ahora los cuerpos de las funciones v5 implicadas, más `o3_setBoxFlags`, `o4_saveLoadGame` y las constantes de estado de objeto.
-Las lecturas anteriores se truncaron por los bloques de comentarios; repito con rangos estrechos por función.
-Me faltan aún las colas de algunas funciones, `o4_saveLoadGame`, la maquinaria de `script.cpp`, `drawSentence`/`actorTalk` y dónde se fijan los contadores (`_numVariables`, etc.) en la ruta v2.
-Cambio de estrategia: en vez de releer rangos, uso búsquedas de contenido puntuales para la maquinaria (`fetchScript*`), los contadores de recursos de v2, `drawSentence` y `actorTalk`.
-Localizo ahora `drawSentence`, `actorTalk` y la ruta de índices/counters de v2 (`readIndexFile`, `_numActors`, `_numVariables`).
-Leo los ficheros que faltan: índices de v2 (`resource_v2.cpp`), `resetScumm` de v2, `drawSentence` y `actorTalk`.
-Último bloque: `readMAXS` de la ruta v3old (que usa v2) y `allocateArrays`, para fijar los contadores.
-Verifico la jerarquía de herencia y los valores fijos de `readMAXS` de v4 (que es el que hereda v2), más `allocateArrays`.
-Recojo las definiciones auxiliares que faltan para un port fiel (`setObjectName`, `convertMessageToString`, `newDirToOldDir`, `actorToObj`, `derefActor`, máscaras de objeto y el RNG).
-Cierro con `convertMessageToString`, `newDirToOldDir`, `loadPtrToResource` (cómo se leen las cadenas del script) y la semántica del RNG.
-Dos últimos detalles imprescindibles para un port: cómo avanza el puntero de script al cargar cadenas (`loadPtrToResource`) y qué significan los códigos `0xFF` en `convertMessageToString`.
-Última comprobación: `resStrLen` (avance del puntero al leer cadenas) y el resto de `getObjActToObjActDist`.
-He terminado la exploración. Todo lo que sigue está leído directamente del árbol de referencia (solo lectura, no he modificado nada).
-
----
-
 # Referencia de opcodes SCUMM v2 (Maniac Mansion V2, DOS/EGA)
 
 Rutas (todas bajo `/home/ibetanzos/Projects/maniac/tools/scummvm-ref/engines/scumm/`):

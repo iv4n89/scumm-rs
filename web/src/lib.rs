@@ -9,6 +9,7 @@
 
 pub mod actors;
 pub mod audio;
+pub mod deadends;
 pub mod engine;
 pub mod hotspots;
 pub mod rewind;
@@ -409,4 +410,11 @@ pub extern "C" fn mm_hotspot_click() -> i32 {
 #[no_mangle]
 pub extern "C" fn mm_key_hints(on: u32) {
     ENGINE.with(|e| e.borrow_mut().key_hints = on != 0);
+}
+
+/// Ultimo aviso de callejon sin salida (indice de regla), o -1. Se lee una
+/// vez.
+#[no_mangle]
+pub extern "C" fn mm_dead_end() -> i32 {
+    ENGINE.with(|e| e.borrow_mut().take_dead_end().map_or(-1, |i| i as i32))
 }

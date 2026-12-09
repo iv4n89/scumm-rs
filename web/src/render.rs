@@ -54,6 +54,7 @@ impl Engine {
                 *dst = src;
             }
         }
+        self.draw_dead_end(&mut screen);
         if self.paused {
             // Mensaje de pausa en la linea de texto, como printMessageAndPause.
             let font = self.font();

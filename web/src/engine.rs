@@ -150,6 +150,8 @@ pub struct Engine {
     pub hotspot: Option<crate::hotspots::Target>,
     /// Mostrar las teclas de verbos e inventario (mientras se pulsa Mayus).
     pub key_hints: bool,
+    /// Avisos de callejon sin salida.
+    pub dead_ends: crate::deadends::DeadEnds,
 
     // --- estado añadido para el interprete de guiones -------------------
     pub rng: crate::support::Rng,
@@ -261,6 +263,7 @@ impl Engine {
             rewind: Default::default(),
             hotspot: None,
             key_hints: false,
+            dead_ends: Default::default(),
             rng: crate::support::Rng::new(),
             resource_mapper: [0; 128],
             room_palette: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15],
@@ -496,6 +499,7 @@ impl Engine {
         self.loop_wait = 0;
         self.scumm_loop(delta);
         self.rewind_tick(delta as u32);
+        self.dead_ends_tick(delta as u32);
     }
 
     /// Una vuelta del bucle principal (ScummEngine::scummLoop, ruta v2).

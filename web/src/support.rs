@@ -230,27 +230,30 @@ impl Engine {
         Engine::get_dist(x, y, x2, y2)
     }
 
-    /// ScummEngine::getActorFromPos (pixeles).
+    /// ScummEngine::getActorFromPos (pixeles de sala).
     ///
-    /// La comprobacion horizontal de ScummVM usa los bits de uso del
-    /// framebuffer (la mascara del disfraz dibujado); aqui se aproxima con el
-    /// ancho del actor.
+    /// ScummVM mira los bits de uso de cada tira de 8 px (las tiras donde se
+    /// dibujo el actor) y, en v2, que y este entre pos.y - 80 y pos.y. Las
+    /// tiras se obtienen del contorno real del disfraz (Engine::actor_strips).
     pub fn get_actor_from_pos(&self, x: i32, y: i32) -> i32 {
         let ego = self.vars.read(vars::VAR_EGO);
+        let strip = x.div_euclid(8);
         for i in 1..NUM_ACTORS as i32 {
-            if i == ego {
+            if i == ego || !self.actor_in_current_room(i) {
                 continue;
             }
-            if !self.actor_in_current_room(i) {
+            let Some((first, last)) = self.actor_strips(i as usize) else {
                 continue;
-            }
-            let Some((px, py)) = self.actor_pos_px(i) else {
+            };
+            let Some((_, py)) = self.actor_pos_px(i) else {
                 continue;
             };
             let y2 = py;
-            let y1 = py - 40 * 2;
-            let half = (self.actors[i as usize].width / 2).max(4);
-            if y >= y1 && y <= y2 && x >= px - half && x <= px + half {
+            let mut y1 = py - 40 * 2;
+            if !(0..=128).contains(&y1) {
+                y1 = 1;
+            }
+            if strip >= first && strip <= last && y >= y1 && y <= y2 {
                 return i;
             }
         }

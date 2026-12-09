@@ -322,4 +322,26 @@ impl Engine {
         v.sort_by_key(|&i| self.actors[i].y);
         v
     }
+
+    /// Tiras de 8 px de sala (primera, ultima) que ocupa el actor dibujado
+    /// (los bits de uso de ScummVM). None si no se dibuja.
+    pub fn actor_strips(&self, i: usize) -> Option<(i32, i32)> {
+        let a = self.actors.get(i)?;
+        if !a.visible || a.costume <= 0 {
+            return None;
+        }
+        let cost = self.costumes.get(a.costume as usize)?.as_ref()?;
+        let mut layer = costume::Surface::new(crate::gfx::SCREEN_W as i32, 128);
+        layer.clear(costume::TRANSPARENT);
+        let (sx, sy) = costume::actor_screen_pos(a.x, a.y, a.elevation, a.facing, self.camera_x as i32);
+        let remap = cost.remap(&a.palette);
+        let out = a.cost.draw(cost, &mut layer, sx, sy, a.facing, &remap)?;
+        let b = out.bounds.intersect(&costume::Rect::surface(&layer));
+        if b.is_empty() {
+            return None;
+        }
+        let left = b.left + self.camera_x as i32;
+        let right = b.right - 1 + self.camera_x as i32;
+        Some((left.div_euclid(8), right.div_euclid(8)))
+    }
 }

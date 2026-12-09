@@ -72,9 +72,6 @@ pub const BOOTSCRIPT: usize = 1;
 /// Guion que se lanza al entrar con `loadRoomWithEgo`.
 pub const ROOM_ENTRY_SCRIPT: usize = 5;
 
-/// Preposiciones en ingles (drawPreposition).
-/// drawPreposition de ScummVM, fila de ES_ESP (la version de estos datos).
-pub const PREPOSITIONS: [&str; 5] = [" ", " en", " con", " en", " a"];
 
 impl Engine {
     // --- actores ---------------------------------------------------------
@@ -779,7 +776,7 @@ impl Engine {
         }
         let prep = self.vars.read(vars::VAR_SENTENCE_PREPOSITION);
         if prep > 0 && prep <= 4 {
-            buf.extend_from_slice(PREPOSITIONS[prep as usize].as_bytes());
+            buf.extend_from_slice(self.profile.language.prepositions()[prep as usize].as_bytes());
         }
         let obj2 = self.vars.read(vars::VAR_SENTENCE_OBJECT2);
         if obj2 > 0 {

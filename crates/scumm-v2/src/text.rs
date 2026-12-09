@@ -49,9 +49,9 @@ impl Default for TextLayer {
 }
 
 impl Engine {
-    /// La fuente de esta version de los datos (MM V2 DOS, ES_ESP).
+    /// La fuente del idioma de los datos (GameProfile::language).
     pub fn font(&self) -> Font {
-        Font::v2_spanish()
+        self.profile.language.font()
     }
 
     /// ScummEngine::actorTalk.

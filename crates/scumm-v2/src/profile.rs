@@ -26,7 +26,48 @@ pub struct DeadEnd {
     pub check: fn(&Engine) -> bool,
 }
 
+/// Idioma de los datos del juego: decide las preposiciones de la frase de
+/// verbos (drawPreposition) y la fuente.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Language {
+    English,
+    German,
+    French,
+    Italian,
+    Spanish,
+    Russian,
+    Hebrew,
+    Catalan,
+}
+
+impl Language {
+    /// ScummEngine_v2::drawPreposition: preposiciones 0..=4.
+    pub fn prepositions(self) -> [&'static str; 5] {
+        match self {
+            Language::English => [" ", " in", " with", " on", " to"],
+            Language::German => [" ", " mit", " mit", " mit", " zu"],
+            Language::French => [" ", " dans", " avec", " sur", " <"],
+            Language::Italian => [" ", " in", " con", " su", " a"],
+            Language::Spanish => [" ", " en", " con", " en", " a"],
+            Language::Russian => [" ", " \x7f", " \x7f", " na", " \x7f"],
+            Language::Hebrew => [" ", " B", " SN", " SM", " M"],
+            Language::Catalan => [" ", " en", " amb", " en", " a"],
+        }
+    }
+
+    /// Fuente del juego. De las variantes por idioma de ScummVM solo esta
+    /// portada la española; el resto usa la base (ver scumm-charset).
+    pub fn font(self) -> scumm_charset::Font {
+        match self {
+            Language::Spanish => scumm_charset::Font::v2_spanish(),
+            _ => scumm_charset::Font::v2(),
+        }
+    }
+}
+
 pub struct GameProfile {
+    /// Idioma de los datos del juego.
+    pub language: Language,
     /// Titulo del menu del juego (en mayusculas queda mejor).
     pub title: &'static str,
     /// Nombre del panel de personajes en el menu ("Chavales").
@@ -41,6 +82,7 @@ pub struct GameProfile {
 
 impl GameProfile {
     pub const DEFAULT: GameProfile = GameProfile {
+        language: Language::English,
         title: "SCUMM",
         party_label: "Personajes",
         party: &[],

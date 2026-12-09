@@ -34,7 +34,7 @@ pub mod text;
 pub mod vars;
 
 pub use engine::Engine;
-pub use profile::{DeadEnd, GameProfile};
+pub use profile::{DeadEnd, GameProfile, Language};
 
 // Los tests del propio motor no tienen port que registre un perfil.
 #[cfg(test)]
@@ -181,6 +181,55 @@ pub extern "C" fn mm_start_game() {
 #[no_mangle]
 pub extern "C" fn mm_var(i: usize) -> i32 {
     ENGINE.with(|e| e.borrow().vars.read(i))
+}
+
+// --- depuracion y pruebas (tools/play.mjs) -------------------------------
+
+/// Escribe una variable del juego.
+#[no_mangle]
+pub extern "C" fn mm_set_var(i: usize, value: i32) {
+    ENGINE.with(|e| e.borrow_mut().vars.write(i, value));
+}
+
+/// Dueño de un objeto (15 = la sala; actor = en su inventario).
+#[no_mangle]
+pub extern "C" fn mm_obj_owner(obj: i32) -> i32 {
+    ENGINE.with(|e| e.borrow().objs.get_owner(obj) as i32)
+}
+
+/// Estado de un objeto (bits: 1 cogible, 2 intocable, 4 cerrado, 8 intrinseco).
+#[no_mangle]
+pub extern "C" fn mm_obj_state(obj: i32) -> i32 {
+    ENGINE.with(|e| e.borrow().objs.get_state(obj) as i32)
+}
+
+/// Cambia el estado de un objeto.
+#[no_mangle]
+pub extern "C" fn mm_set_obj_state(obj: i32, state: i32) {
+    ENGINE.with(|e| {
+        let mut e = e.borrow_mut();
+        e.objs.put_state(obj, state as u8);
+    });
+}
+
+/// Mete en el inventario del actor un objeto de la sala actual, como el
+/// opcode pickupObject. Devuelve 0 si se pudo.
+#[no_mangle]
+pub extern "C" fn mm_give(obj: i32, actor: i32) -> i32 {
+    ENGINE.with(|e| {
+        let mut e = e.borrow_mut();
+        if !e.add_object_to_inventory(obj) {
+            return -1;
+        }
+        e.objs.put_owner(obj, actor as u8);
+        let st = e.objs.get_state(obj)
+            | object::K_OBJECT_STATE_INTRINSIC
+            | object::K_OBJECT_STATE_UNTOUCHABLE;
+        e.objs.put_state(obj, st);
+        e.objs.clear_draw_object_queue();
+        e.redraw_inventory();
+        0
+    })
 }
 
 /// Sala actual (numero de recurso).

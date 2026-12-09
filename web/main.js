@@ -12,14 +12,12 @@ const SLOT_KEY = (n) => 'mmv2-slot-' + n;
 const canvas = document.getElementById('screen');
 const view = createView(canvas);   // crt.js
 const msg = document.getElementById('msg');
-const slotInput = document.getElementById('slot');
-const btnMute = document.getElementById('btn-mute');
-const btnMusic = document.getElementById('btn-music');
 const MUSIC_OFF_KEY = 'mmv2-musica-no';
+const MUTED_KEY = 'mmv2-sonido-no';
 
 let ex = null;
 let audio = null;
-let muted = false;
+let muted = localStorage.getItem(MUTED_KEY) === '1';
 const playing = new Map();   // id de sonido -> AudioBufferSourceNode
 // Sonidos en bucle: se generan en continuo y se encadenan trozos.
 const streams = new Map();   // id -> { next: tiempo de audio, nodes: Set }
@@ -31,8 +29,22 @@ function lflName(n) {
   return String(n).padStart(2, '0') + '.LFL';
 }
 
+// Mensajes: mientras carga, texto en la pagina; despues, un aviso breve
+// dibujado por el motor (menu.rs) con la fuente del juego, que no tiene
+// tildes ni signos de apertura.
+let booted = false;
+
 function setMsg(text) {
-  msg.textContent = text;
+  if (!booted) {
+    msg.textContent = text;
+    return;
+  }
+  const plain = text.normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[¿¡]/g, '')
+    .replace(/[^\x20-\x7e]/g, '');
+  const bytes = new TextEncoder().encode(plain.charAt(0).toUpperCase() + plain.slice(1));
+  const ptr = ex.mm_alloc(bytes.length);
+  new Uint8Array(ex.memory.buffer, ptr, bytes.length).set(bytes);
+  ex.mm_toast();
 }
 
 // --- coordenadas logicas -------------------------------------------------
@@ -411,15 +423,6 @@ function forgetAutosave() {
   slotLen[AUTOSAVE_SLOT] = ex.mm_slot_len(AUTOSAVE_SLOT);   // que syncSlots no lo reescriba
 }
 
-function currentSlot() {
-  const n = Number(slotInput.value);
-  if (!Number.isInteger(n) || n < 1 || n >= NUM_SLOTS) {
-    setMsg('hueco no valido (1-99)');
-    return -1;
-  }
-  return n;
-}
-
 // --- arranque ------------------------------------------------------------
 
 async function boot() {
@@ -462,7 +465,7 @@ async function boot() {
     last = now;
     let ticks = 0;
     while (debt >= tickMs && ticks < 5) {
-      for (let k = 0; k < (fastForward ? FF_SPEED : 1); k++) ex.mm_tick();
+      for (let k = 0; k < (fastForward || ffLatched ? FF_SPEED : 1); k++) ex.mm_tick();
       debt -= tickMs;
       ticks++;
     }
@@ -478,11 +481,9 @@ async function boot() {
     }
 
     // Callejon sin salida (deadends.rs): el aviso lo dibuja el motor;
-    // aqui se deja tambien en la barra y se hace vibrar el movil.
-    if (ex.mm_dead_end() >= 0) {
-      setMsg('callejón sin salida: ⟲ Atrás (o Retroceso) vuelve atrás en el tiempo');
-      if (navigator.vibrate) navigator.vibrate(200);
-    }
+    // aqui solo se hace vibrar el movil.
+    if (ex.mm_dead_end() >= 0 && navigator.vibrate) navigator.vibrate(200);
+    pollUiActions();
 
     const ptr = ex.mm_render();
     // La memoria puede crecer entre frames: hay que rehacer la vista.
@@ -497,10 +498,12 @@ async function boot() {
   requestAnimationFrame(frame);
   loadMusicLoops();
 
-  setMsg(debugRoom !== null ? 'sala ' + debugRoom
-    : resumed ? 'continúas donde lo dejaste (Nueva para empezar de cero)' : 'listo');
-  installInput();
+  booted = true;
+  msg.hidden = true;
   installUi();
+  installInput();
+  if (debugRoom !== null) setMsg('sala ' + debugRoom);
+  else if (resumed) setMsg('continúas donde lo dejaste');
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState === 'hidden') autosave();
   });
@@ -521,6 +524,14 @@ function installInput() {
     ex.mm_mouse_move(x, y);
   });
 
+  // El menu del motor se maneja con clics normales; tras cada uno se
+  // atienden sus peticiones (importar necesita hacerse dentro del gesto).
+  const click = (x, y, button) => {
+    ex.mm_mouse_down(x, y, button);
+    ex.mm_mouse_up(x, y, button);
+    pollUiActions();
+  };
+
   canvas.addEventListener('pointerdown', (e) => {
     ensureAudio();
     const [x, y] = toLogical(e);
@@ -529,6 +540,7 @@ function installInput() {
     if (e.pointerType === 'mouse') {
       const button = e.button === 2 ? 2 : 1;
       ex.mm_mouse_down(x, y, button);
+      pollUiActions();
       return;
     }
     // En tactil el clic se hace al soltar; una pulsacion larga hace de
@@ -536,8 +548,7 @@ function installInput() {
     longPress = false;
     pressTimer = setTimeout(() => {
       longPress = true;
-      ex.mm_mouse_down(x, y, 2);
-      ex.mm_mouse_up(x, y, 2);
+      if (ex.mm_ui_open() === 0) click(x, y, 2);
     }, 500);
   });
 
@@ -551,8 +562,7 @@ function installInput() {
       ex.mm_mouse_up(x, y, e.button === 2 ? 2 : 1);
     } else if (!longPress) {
       ex.mm_mouse_move(x, y);
-      ex.mm_mouse_down(x, y, 1);
-      ex.mm_mouse_up(x, y, 1);
+      click(x, y, 1);
     }
   }
 
@@ -565,10 +575,23 @@ function installInput() {
     longPress = true;
   });
 
-  // Teclado: ESC salta escenas; el resto se pasa como ASCII.
+  // Teclado: ESC salta escenas (o abre el menu); el resto se pasa como
+  // ASCII.
   window.addEventListener('keydown', (e) => {
     if (e.ctrlKey || e.metaKey || e.altKey) return;
-    if (e.target instanceof HTMLInputElement) return;
+    if (!keyboardSeen) {
+      keyboardSeen = true;
+      ex.mm_ui_set(UI_OPT.keyboard, 1);
+    }
+    if (ex.mm_ui_open() !== 0) {
+      const code = { ArrowUp: 1, ArrowDown: 2, Enter: 13, Escape: 27, ' ': 32, F1: 315 }[e.key]
+        ?? (e.key.length === 1 ? e.key.toLowerCase().charCodeAt(0) : 0);
+      if (code === 0) return;
+      e.preventDefault();
+      ex.mm_key(code);
+      pollUiActions();
+      return;
+    }
     if (e.key === 'Backspace') {
       e.preventDefault();
       rewind();
@@ -601,6 +624,7 @@ function installInput() {
     e.preventDefault();
     ensureAudio();
     ex.mm_key(code);
+    pollUiActions();
   });
 }
 
@@ -617,38 +641,15 @@ function rewind() {
 const FF_SPEED = 4;
 let fastForward = false;
 
+let ffLatched = false;   // "Velocidad: x4" en el menu
+
 function setFastForward(on) {
   fastForward = on;
-  document.getElementById('btn-ff').classList.toggle('on', on);
 }
 
 window.addEventListener('keydown', (e) => { if (e.key === 'Control') setFastForward(true); });
 window.addEventListener('keyup', (e) => { if (e.key === 'Control') setFastForward(false); });
 window.addEventListener('blur', () => setFastForward(false));
-
-// --- panel de chavales (kids.rs) -----------------------------------------
-
-function renderKids() {
-  const panel = document.getElementById('kids');
-  if (panel.hidden || ex === null) return;
-  const len = ex.mm_kids_report();
-  const text = new TextDecoder('latin1').decode(new Uint8Array(ex.memory.buffer, ex.mm_report_ptr(), len));
-  panel.replaceChildren();
-  for (const line of text.split('\n')) {
-    if (!line) continue;
-    const [, name, room, cur, items] = line.split('\t');
-    const h = document.createElement('h3');
-    h.textContent = name;
-    if (cur === '1') h.className = 'cur';
-    const p = document.createElement('p');
-    const r = document.createElement('span');
-    r.className = 'room';
-    r.textContent = room;
-    p.append(r, document.createElement('br'), items ? items.split('|').join(', ') : 'no lleva nada');
-    panel.append(h, p);
-  }
-  if (!panel.childElementCount) panel.textContent = 'Aún no hay chavales en juego.';
-}
 
 // --- exportar e importar partidas ----------------------------------------
 // Un archivo JSON con todos los huecos (incluido el autoguardado), en el
@@ -714,124 +715,82 @@ function releaseHints() {
 window.addEventListener('keyup', (e) => { if (e.key === 'Shift') releaseHints(); });
 window.addEventListener('blur', releaseHints);
 
-// Opciones de imagen (crt.js), recordadas en el navegador.
-const CRT_KEY = 'mmv2-crt';
-const ASPECT_KEY = 'mmv2-4x3';
+// --- opciones e interfaz del motor (menu.rs) ------------------------------
+// El menu lo dibuja y lo maneja el motor; la pagina le cuenta el estado de
+// lo que depende del navegador y atiende sus peticiones.
 
-function installViewOptions() {
-  const btnCrt = document.getElementById('btn-crt');
-  const btnAspect = document.getElementById('btn-aspect');
-  const state = {
-    crt: localStorage.getItem(CRT_KEY) === '1',
-    aspect43: localStorage.getItem(ASPECT_KEY) === '1',
-  };
-  const apply = () => {
-    view.setOptions(state);
-    btnCrt.textContent = state.crt ? 'CRT: sí' : 'CRT: no';
-    btnAspect.textContent = state.aspect43 ? '4:3' : '16:10';
-    localStorage.setItem(CRT_KEY, state.crt ? '1' : '0');
-    localStorage.setItem(ASPECT_KEY, state.aspect43 ? '1' : '0');
-  };
-  if (!view.hasCrt) btnCrt.hidden = true;
-  btnCrt.addEventListener('click', () => { state.crt = !state.crt; apply(); });
-  btnAspect.addEventListener('click', () => { state.aspect43 = !state.aspect43; apply(); });
-  apply();
+const CRT_KEY = 'mmv2-crt';
+const UI_OPT = { sound: 0, music: 1, crt: 2, crtAvailable: 3, fastForward: 4, keyboard: 5 };
+const UI_ACTION = { sound: 1, music: 2, crt: 3, fastForward: 4, exportSaves: 5, importSaves: 6, newGame: 7 };
+let crtOn = localStorage.getItem(CRT_KEY) === '1';
+let keyboardSeen = false;
+
+function pushUiOptions() {
+  ex.mm_ui_set(UI_OPT.sound, muted ? 0 : 1);
+  ex.mm_ui_set(UI_OPT.music, music.off ? 0 : 1);
+  ex.mm_ui_set(UI_OPT.crt, crtOn ? 1 : 0);
+  ex.mm_ui_set(UI_OPT.crtAvailable, view.hasCrt ? 1 : 0);
+  ex.mm_ui_set(UI_OPT.fastForward, ffLatched ? 1 : 0);
+  ex.mm_ui_set(UI_OPT.keyboard, keyboardSeen ? 1 : 0);
+}
+
+function pollUiActions() {
+  for (let a = ex.mm_ui_action(); a !== 0; a = ex.mm_ui_action()) {
+    switch (a) {
+      case UI_ACTION.sound:
+        muted = !muted;
+        localStorage.setItem(MUTED_KEY, muted ? '1' : '0');
+        if (muted) {
+          stopAllSounds();
+          stopMusic();
+        } else {
+          ensureAudio();
+        }
+        break;
+      case UI_ACTION.music:
+        music.off = !music.off;
+        localStorage.setItem(MUSIC_OFF_KEY, music.off ? '1' : '0');
+        if (music.off) {
+          stopMusic();
+          music.overlays = [];
+          for (const id of DOS_INTRO_MUSIC) stopSound(id);
+        }
+        break;
+      case UI_ACTION.crt:
+        crtOn = !crtOn;
+        localStorage.setItem(CRT_KEY, crtOn ? '1' : '0');
+        view.setOptions({ crt: crtOn });
+        break;
+      case UI_ACTION.fastForward:
+        ffLatched = !ffLatched;
+        break;
+      case UI_ACTION.exportSaves:
+        exportSaves();
+        break;
+      case UI_ACTION.importSaves:
+        document.getElementById('import-file').click();
+        break;
+      case UI_ACTION.newGame:
+        ensureAudio();
+        stopAllSounds();
+        ex.mm_start_game();
+        forgetAutosave();
+        setMsg('partida nueva');
+        break;
+    }
+    pushUiOptions();
+  }
 }
 
 function installUi() {
-  installViewOptions();
-  const btnFf = document.getElementById('btn-ff');
-  btnFf.addEventListener('pointerdown', (e) => { btnFf.setPointerCapture(e.pointerId); setFastForward(true); });
-  btnFf.addEventListener('pointerup', () => setFastForward(false));
-  btnFf.addEventListener('pointercancel', () => setFastForward(false));
-  btnFf.addEventListener('contextmenu', (e) => e.preventDefault());
-
-  const btnKids = document.getElementById('btn-kids');
-  btnKids.addEventListener('click', () => {
-    const panel = document.getElementById('kids');
-    panel.hidden = !panel.hidden;
-    renderKids();
-  });
-  setInterval(renderKids, 500);
-
-  document.getElementById('btn-export').addEventListener('click', exportSaves);
+  view.setOptions({ crt: crtOn });
+  // Con raton fino (ordenador) se supone teclado: se ensena el "?".
+  keyboardSeen = window.matchMedia('(pointer: fine)').matches;
+  pushUiOptions();
   const fileInput = document.getElementById('import-file');
-  document.getElementById('btn-import').addEventListener('click', () => fileInput.click());
   fileInput.addEventListener('change', () => {
     if (fileInput.files.length) importSaves(fileInput.files[0]);
     fileInput.value = '';
-  });
-  const btnRewind = document.getElementById('btn-rewind');
-  btnRewind.addEventListener('click', rewind);
-  setInterval(() => {
-    const age = ex.mm_rewind_age();
-    btnRewind.disabled = age < 0;
-    btnRewind.textContent = age < 0 ? '⟲ Atrás' : '⟲ ' + age + ' s';
-  }, 500);
-
-  document.getElementById('btn-new').addEventListener('click', () => {
-    ensureAudio();
-    stopAllSounds();
-    ex.mm_start_game();
-    forgetAutosave();
-    setMsg('partida nueva');
-  });
-
-  document.getElementById('btn-save').addEventListener('click', () => {
-    const n = currentSlot();
-    if (n < 0) return;
-    if (ex.mm_save_state(n) !== 0) {
-      setMsg('no se pudo guardar');
-      return;
-    }
-    syncSlots();
-    setMsg('guardado en el hueco ' + n);
-  });
-
-  document.getElementById('btn-load').addEventListener('click', () => {
-    const n = currentSlot();
-    if (n < 0) return;
-    if (ex.mm_load_state(n) !== 0) {
-      setMsg(ex.mm_slot_len(n) === 0
-        ? 'el hueco ' + n + ' esta vacio'
-        : 'el hueco ' + n + ' es de una version anterior y no se puede cargar');
-      return;
-    }
-    stopAllSounds();
-    setMsg('cargado el hueco ' + n);
-  });
-
-  // Teclas para pantallas sin teclado.
-  const keyButton = (id, code) => {
-    document.getElementById(id).addEventListener('click', () => {
-      ensureAudio();
-      ex.mm_key(code);
-    });
-  };
-  keyButton('btn-esc', 27);
-  keyButton('btn-menu', 319);
-  keyButton('btn-pause', 32);
-
-  const showMusic = () => { btnMusic.textContent = music.off ? 'Música: no' : 'Música: sí'; };
-  showMusic();
-  btnMusic.addEventListener('click', () => {
-    music.off = !music.off;
-    localStorage.setItem(MUSIC_OFF_KEY, music.off ? '1' : '0');
-    showMusic();
-    if (music.off) {
-      stopMusic();
-      music.overlays = [];
-      for (const id of DOS_INTRO_MUSIC) stopSound(id);
-    }
-  });
-
-  btnMute.addEventListener('click', () => {
-    muted = !muted;
-    btnMute.textContent = muted ? 'Sonido: no' : 'Sonido: sí';
-    if (muted) {
-      stopAllSounds();
-      stopMusic();
-    }
   });
 }
 

@@ -2,59 +2,25 @@
 <html lang="es">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="theme-color" content="#000000">
 <title>Maniac Mansion</title>
 <style>
-  html, body { margin: 0; height: 100%; background: #000; overflow: hidden;
-               font: 13px/1.2 system-ui, sans-serif; color: #bbb; }
-  body { display: flex; flex-direction: column; }
-  #bar { display: flex; flex-wrap: wrap; gap: 6px; align-items: center;
-         padding: 6px 8px; background: #111; border-bottom: 1px solid #222; }
-  #bar button, #bar input { font: inherit; color: #ddd; background: #222;
-         border: 1px solid #444; border-radius: 4px; padding: 4px 8px; }
-  #bar button:active, #bar button.on { background: #333; }
-  #bar button.on { border-color: #fd5; }
-  #bar input { width: 4em; }
-  #msg { margin-left: auto; color: #777; }
-  #wrap { flex: 1 1 auto; min-height: 0; display: flex; align-items: center;
-          justify-content: center; }
-  canvas { image-rendering: pixelated; image-rendering: crisp-edges;
-           width: 100%; height: 100%; touch-action: none;
+  html, body { margin: 0; height: 100%; background: #000; overflow: hidden; }
+  body { display: flex; }
+  canvas { flex: 1 1 auto; width: 100%; height: 100%; touch-action: none;
            -webkit-user-select: none; user-select: none; }
-  #wrap { position: relative; }
-  #kids { position: absolute; top: 8px; right: 8px; max-width: min(90%, 420px);
-          max-height: calc(100% - 16px); overflow: auto; background: rgba(0,0,0,.85);
-          border: 1px solid #444; border-radius: 6px; padding: 8px 10px; color: #ddd; }
-  #kids h3 { margin: 0 0 2px; font-size: 14px; color: #fd5; }
-  #kids h3.cur::after { content: " (ahora)"; color: #8c8; font-weight: normal; }
-  #kids p { margin: 0 0 8px; }
-  #kids .room { color: #999; }
-  #bar #import-file { display: none; }
+  /* Solo mientras carga (o si falla): luego todo va dentro del juego. */
+  #msg { position: fixed; inset: 0; display: flex; align-items: center;
+         justify-content: center; color: #5f5; pointer-events: none;
+         font: 16px/1.2 ui-monospace, monospace; text-align: center; }
+  #msg[hidden] { display: none; }
 </style>
 </head>
 <body>
-<div id="bar">
-  <button id="btn-new" title="Empezar una partida nueva">Nueva</button>
-  <button id="btn-save" title="Guardar en el hueco indicado">Guardar</button>
-  <button id="btn-load" title="Cargar del hueco indicado">Cargar</button>
-  <label>Hueco <input id="slot" type="number" min="1" max="99" value="1"></label>
-  <button id="btn-esc" title="Saltar la escena (ESC)">Saltar</button>
-  <button id="btn-menu" title="Menú de guardar/cargar del juego (F5)">Menú</button>
-  <button id="btn-pause" title="Pausa (Espacio)">Pausa</button>
-  <button id="btn-rewind" title="Volver unos segundos atrás (tecla Retroceso); pulsa varias veces para ir más atrás">⟲ Atrás</button>
-  <button id="btn-mute" title="Silenciar todo">Sonido: sí</button>
-  <button id="btn-music" title="Activar o quitar solo la música">Música: sí</button>
-  <button id="btn-ff" title="Mantén pulsado (o la tecla Ctrl) para avanzar el tiempo a 4x">⏩</button>
-  <button id="btn-kids" title="Dónde está cada chaval y qué lleva">Chavales</button>
-  <button id="btn-export" title="Descargar un archivo con todas las partidas guardadas">Exportar</button>
-  <button id="btn-import" title="Recuperar las partidas de un archivo exportado">Importar</button>
-  <input id="import-file" type="file" accept=".json,application/json" hidden>
-  <button id="btn-crt" title="Efecto de monitor de tubo: curvatura, líneas y fósforo">CRT: no</button>
-  <button id="btn-aspect" title="Proporción: 16:10 (píxeles cuadrados) o 4:3 (como en un monitor de la época)">16:10</button>
-  <span id="msg">cargando…</span>
-</div>
-<div id="wrap"><canvas id="screen" width="320" height="200"></canvas>
-  <div id="kids" hidden></div></div>
+<canvas id="screen" width="320" height="200"></canvas>
+<div id="msg">cargando…</div>
+<input id="import-file" type="file" accept=".json,application/json" hidden>
 <script src="crt.js"></script>
 <script src="main.js"></script>
 </body>

@@ -1,10 +1,11 @@
-// Presentacion del fotograma de 320x200: proporcion (16:10 o 4:3) y efecto
-// CRT opcional con WebGL. Sin WebGL se dibuja con canvas 2D y sin CRT.
+// Presentacion del fotograma de 320x200 (pixeles cuadrados, lo mas grande
+// que quepa) con efecto CRT opcional en WebGL. Sin WebGL se dibuja con
+// canvas 2D y sin CRT.
 //
 // createView(canvas) devuelve:
 //   draw(rgba)            sube y pinta un fotograma RGBA de 320x200
 //   toLogical(cx, cy)     coordenadas de cliente -> pixel logico (o null)
-//   setOptions({crt, aspect43})
+//   setOptions({crt})
 //   hasCrt                si hay WebGL (si no, crt no hace nada)
 'use strict';
 
@@ -77,7 +78,7 @@ void main() {
 }`;
 
 function createView(canvas) {
-  const opts = { crt: false, aspect43: false };
+  const opts = { crt: false };
   let rect = { x: 0, y: 0, w: VIEW_W, h: VIEW_H };   // area de dibujo en px del lienzo
   let dpr = 1;
 
@@ -90,7 +91,7 @@ function createView(canvas) {
       canvas.width = cw;
       canvas.height = ch;
     }
-    const aspect = opts.aspect43 ? 4 / 3 : VIEW_W / VIEW_H;
+    const aspect = VIEW_W / VIEW_H;
     let w = cw;
     let h = Math.round(w / aspect);
     if (h > ch) {

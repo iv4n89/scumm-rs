@@ -578,13 +578,29 @@ function installInput() {
       rewind();
       return;
     }
+    // Ayudas de teclado (motor, hotspots.rs): Tab recorre lo que se puede
+    // tocar, Enter hace clic ahi y Mayus muestra las teclas de los verbos.
+    if (e.key === 'Shift') {
+      ex.mm_key_hints(1);
+      return;
+    }
+    if (e.key === 'Tab') {
+      e.preventDefault();
+      ex.mm_hotspot(e.shiftKey ? -1 : 1);
+      return;
+    }
+    if (e.key === 'Enter' && ex.mm_hotspot_click()) {
+      e.preventDefault();
+      ensureAudio();
+      return;
+    }
     let code = 0;
     const fkey = /^F([1-9])$/.exec(e.key);
     if (fkey) code = 314 + Number(fkey[1]);   // F1..F9 -> 315..323 (F5: menu)
     else if (e.key === 'Escape') code = 27;
     else if (e.key === 'Enter') code = 13;
     else if (e.key === ' ') code = 32;
-    else if (e.key.length === 1) code = e.key.charCodeAt(0);
+    else if (e.key.length === 1) code = e.key.toLowerCase().charCodeAt(0);
     if (code === 0 || code >= 0x200) return;
     e.preventDefault();
     ensureAudio();
@@ -598,6 +614,12 @@ function rewind() {
   const secs = ex.mm_rewind();
   setMsg(secs < 0 ? 'no hay nada a lo que volver' : 'has vuelto ' + secs + ' s atrás');
 }
+
+function releaseHints() {
+  if (ex !== null) ex.mm_key_hints(0);
+}
+window.addEventListener('keyup', (e) => { if (e.key === 'Shift') releaseHints(); });
+window.addEventListener('blur', releaseHints);
 
 function installUi() {
   const btnRewind = document.getElementById('btn-rewind');

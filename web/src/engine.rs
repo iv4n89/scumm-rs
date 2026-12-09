@@ -57,7 +57,9 @@ impl Actor {
             frame: 0,
             palette: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15],
             sound: [0; 4],
-            visible: true,
+            // ScummVM: un actor nace oculto; showActor lo muestra al
+            // entrar en la sala actual.
+            visible: false,
             need_redraw: true,
             width: 16,
             walk_x: 0,
@@ -181,6 +183,8 @@ pub struct Engine {
     pub talk_text: Vec<u8>,
     pub talk_pos: usize,
     pub talk_timer: u32,
+    /// Ticks de 1/60 s acumulados desde la ultima vuelta del bucle.
+    pub loop_wait: u32,
     /// _sentenceBuf ya compuesto.
     pub sentence_buf: Vec<u8>,
     pub verb_dirty: bool,
@@ -244,6 +248,7 @@ impl Engine {
             talk_text: Vec::new(),
             talk_pos: 0,
             talk_timer: 0,
+            loop_wait: 0,
             sentence_buf: Vec::new(),
             verb_dirty: true,
             inventory_dirty: true,
@@ -283,7 +288,6 @@ impl Engine {
         self.room = room;
         self.room_w = header.width as usize;
         self.room_h = header.height as usize;
-        self.camera_x = 0;
         self.objs.reset_room_objects(&self.room_blk);
         self.vars.write(vars::VAR_ROOM_RESOURCE, room as i32);
         // Lista de ids de sonidos y guiones que la sala precarga.
@@ -400,14 +404,30 @@ impl Engine {
     // --- bucle de frame ---------------------------------------------------
 
     /// Avanza un frame: retardos, guiones y actores.
+    /// Un tick de 1/60 s (lo llama JS a 60 Hz).
+    ///
+    /// Como en `ScummEngine::go`, el bucle del juego solo da una vuelta cada
+    /// `VAR_TIMER_NEXT` ticks (minimo 1) y recibe ese numero como `delta`.
     pub fn tick(&mut self) {
         self.frame = self.frame.wrapping_add(1);
-        self.decrease_script_delay(1);
+        self.loop_wait += 1;
+        let next = self.vars.read(vars::VAR_TIMER_NEXT).max(1) as u32;
+        if self.loop_wait < next {
+            return;
+        }
+        let delta = self.loop_wait as i32;
+        self.loop_wait = 0;
+        self.scumm_loop(delta);
+    }
+
+    /// Una vuelta del bucle principal (ScummEngine::scummLoop, ruta v2).
+    pub fn scumm_loop(&mut self, delta: i32) {
+        self.decrease_script_delay(delta.min(15));
         self.run_all_scripts();
         self.objs.update_object_states();
         self.update_actors();
         self.update_camera();
-        self.update_talk();
+        self.update_talk(delta as u32);
     }
 
     pub fn render(&mut self) {

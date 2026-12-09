@@ -112,15 +112,64 @@ impl Engine {
         if self.actors[i].visible && self.room as i32 != room && self.talking_actor == id {
             self.stop_talk();
         }
-        let a = &mut self.actors[i];
-        a.x = x;
-        a.y = y;
-        a.room = room;
-        a.need_redraw = true;
-        a.walk_x = x;
-        a.walk_y = y;
-        a.moving = false;
+        {
+            let a = &mut self.actors[i];
+            a.x = x;
+            a.y = y;
+            a.room = room;
+            a.need_redraw = true;
+        }
+        if self.vars.read(vars::VAR_EGO) == id {
+            self.ego_positioned = true;
+        }
+        let in_room = self.actor_in_current_room(id);
+        if self.actors[i].visible {
+            if in_room {
+                // stopActorMoving + startAnimActor(standFrame); adjustActorPos
+                // llegara con la integracion del crate de cajas.
+                self.actor_stop_moving(id);
+            } else {
+                self.hide_actor(id);
+            }
+        } else if in_room {
+            self.show_actor(id);
+        }
         self.full_redraw = true;
+    }
+
+    /// Actor::hideActor.
+    pub fn hide_actor(&mut self, id: i32) {
+        let Some(i) = self.actor_index(id) else { return };
+        if !self.actors[i].visible {
+            return;
+        }
+        if self.actors[i].moving {
+            self.actor_stop_moving(id);
+        }
+        let a = &mut self.actors[i];
+        a.visible = false;
+        a.need_redraw = false;
+        self.full_redraw = true;
+    }
+
+    /// Actor::showActor.
+    pub fn show_actor(&mut self, id: i32) {
+        let Some(i) = self.actor_index(id) else { return };
+        if self.room == 0 || self.actors[i].visible {
+            return;
+        }
+        let a = &mut self.actors[i];
+        a.visible = true;
+        a.need_redraw = true;
+    }
+
+    /// ScummEngine::showActors.
+    pub fn show_actors(&mut self) {
+        for id in 1..self.actors.len() as i32 {
+            if self.actor_in_current_room(id) {
+                self.show_actor(id);
+            }
+        }
     }
 
     /// Actor::startWalkActor. De momento el desplazamiento es directo: el
@@ -646,11 +695,10 @@ impl Engine {
         self.run_script_nested(slot);
     }
 
-    /// ScummEngine::startScene.
-    pub fn start_scene(&mut self, room: i32, ego: i32, _object: i32) {
-        if room <= 0 {
-            return;
-        }
+    /// ScummEngine::startScene (ruta de v2: sin efectos de paleta ni HE).
+    ///
+    /// `ego` es el actor a colocar en el objeto `object` (-1 = ninguno).
+    pub fn start_scene(&mut self, room: i32, ego: i32, object: i32) {
         self.stop_talk();
         // ScummVM solo abandona el guion en curso si es de sala, objeto
         // flotante o local; un guion global sigue ejecutandose.
@@ -662,15 +710,50 @@ impl Engine {
         }
         self.run_exit_script();
         self.kill_scripts_and_resources();
-        self.start_room(room as usize);
-        self.camera_center = SCREEN_W as i32 / 2;
-        self.camera_dest = self.camera_center;
-        self.clamp_camera();
-        self.run_entry_script();
-        if ego >= 0 {
-            self.camera_mode = CAMERA_FOLLOW_ACTOR;
-            self.camera_follow = ego;
+        // v1/v2 vacian la frase al cambiar de sala.
+        self.reset_sentence();
+        for id in 1..self.actors.len() as i32 {
+            self.hide_actor(id);
         }
+        self.full_redraw = true;
+        self.vars.write(vars::VAR_ROOM, room);
+
+        let resource = if room >= 0x80 {
+            self.resource_mapper[(room & 0x7F) as usize] as i32
+        } else {
+            room
+        };
+        if room <= 0 || !self.start_room(resource as usize) {
+            // Sala 0 (o inexistente): sin objetos ni guiones de sala.
+            self.room = 0;
+            self.room_blk.clear();
+            self.room_h = 0;
+            self.vars.write(vars::VAR_ROOM_RESOURCE, resource.max(0));
+            return;
+        }
+        // start_room guarda el recurso; la sala logica es `room`.
+        self.room = room as usize;
+
+        let half = SCREEN_W as i32 / 2;
+        self.vars.write(vars::VAR_CAMERA_MIN_X, half);
+        self.vars.write(vars::VAR_CAMERA_MAX_X, self.room_w as i32 - half);
+        // En v2 la X de la camara NO se reinicia: solo cambia el modo.
+        self.camera_mode = CAMERA_NORMAL;
+        self.camera_follow = -1;
+        // Mantiene camera_x coherente con el centro conservado y la anchura
+        // de la nueva sala (moveCamera haria lo mismo en el siguiente ciclo).
+        self.clamp_camera();
+
+        if ego >= 0 && object != 0 {
+            if let Some((x, y, dir)) = self.objs.get_object_xy_pos(object) {
+                self.put_actor(ego, x, y, room);
+                self.actor_set_direction(ego, dir + 180);
+                self.actor_stop_moving(ego);
+            }
+        }
+        self.show_actors();
+        self.ego_positioned = false;
+        self.run_entry_script();
     }
 
     // --- interfaz de usuario --------------------------------------------
@@ -869,24 +952,25 @@ impl Engine {
     }
 
     /// Avanza la revelacion de caracteres del mensaje (CharsetRenderer).
-    pub fn update_talk(&mut self) {
+    pub fn update_talk(&mut self, delta: u32) {
         if self.have_msg == 0 || self.talk_text.is_empty() {
             return;
         }
-        self.talk_timer += 1;
-        if self.talk_timer < 2 {
-            return;
-        }
-        self.talk_timer = 0;
-        if self.talk_pos < self.talk_text.len() {
-            self.talk_pos += 1;
-            let n = self.vars.read(vars::VAR_CHARCOUNT) + 1;
-            self.vars.write(vars::VAR_CHARCOUNT, n);
-            self.text_dirty = true;
-        } else if self.talk_pos >= self.talk_text.len() + 30 {
-            self.stop_talk();
-        } else {
-            self.talk_pos += 1;
+        // Provisional: un paso cada 2 ticks de 1/60 s, independiente del
+        // ritmo del bucle. Se sustituira por _talkDelay al rehacer el texto.
+        self.talk_timer += delta;
+        while self.talk_timer >= 2 && self.have_msg != 0 {
+            self.talk_timer -= 2;
+            if self.talk_pos < self.talk_text.len() {
+                self.talk_pos += 1;
+                let n = self.vars.read(vars::VAR_CHARCOUNT) + 1;
+                self.vars.write(vars::VAR_CHARCOUNT, n);
+                self.text_dirty = true;
+            } else if self.talk_pos >= self.talk_text.len() + 30 {
+                self.stop_talk();
+            } else {
+                self.talk_pos += 1;
+            }
         }
     }
 

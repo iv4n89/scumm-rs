@@ -173,19 +173,19 @@ impl Engine {
     }
 
     fn o5_delay_variable(&mut self) {
-        let delay = self.get_var().max(0) as u32;
+        let delay = self.get_var();
         self.pause_current_script(delay);
     }
 
     fn o2_delay(&mut self) {
-        let b0 = self.fetch_byte() as u32;
-        let b1 = self.fetch_byte() as u32;
-        let b2 = self.fetch_byte() as u32;
+        let b0 = self.fetch_byte() as i32;
+        let b1 = self.fetch_byte() as i32;
+        let b2 = self.fetch_byte() as i32;
         let delay = 0xFFFFFF - (b0 | (b1 << 8) | (b2 << 16));
         self.pause_current_script(delay);
     }
 
-    fn pause_current_script(&mut self, delay: u32) {
+    fn pause_current_script(&mut self, delay: i32) {
         if self.vm.current != NO_SCRIPT {
             let cur = self.vm.current;
             self.vm.slots[cur].delay = delay;

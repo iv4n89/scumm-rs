@@ -66,7 +66,11 @@ pub extern "C" fn mm_init() -> i32 {
 /// Carga la sala room como sala actual. Devuelve 0 si se pudo.
 #[no_mangle]
 pub extern "C" fn mm_start_room(room: usize) -> i32 {
-    ENGINE.with(|e| if e.borrow_mut().start_room(room) { 0 } else { -1 })
+    ENGINE.with(|e| {
+        let mut e = e.borrow_mut();
+        e.camera_x = 0;
+        if e.start_room(room) { 0 } else { -1 }
+    })
 }
 
 /// Avanza un frame del motor (guiones, actores).

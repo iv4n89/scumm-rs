@@ -58,7 +58,7 @@ pub struct ScriptSlot {
     pub freeze_resistant: bool,
     pub recursive: bool,
     pub freeze_count: u8,
-    pub delay: u32,
+    pub delay: i32,
     pub cycle: u8,
     pub cutscene_override: bool,
 }
@@ -341,16 +341,15 @@ impl Engine {
         }
     }
 
-    /// ScummEngine::decreaseScriptDelay.
-    pub fn decrease_script_delay(&mut self, amount: u32) {
-        for i in 0..NUM_SCRIPT_SLOT {
-            let s = self.vm.slots[i];
-            if s.status == SS_PAUSED && s.delay > 0 {
-                if s.delay <= amount {
-                    self.vm.slots[i].status = SS_RUNNING;
-                    self.vm.slots[i].delay = 0;
-                } else {
-                    self.vm.slots[i].delay -= amount;
+    /// ScummEngine::decreaseScriptDelay: resta `amount` y despierta el guion
+    /// cuando el contador queda por debajo de cero (no al llegar a cero).
+    pub fn decrease_script_delay(&mut self, amount: i32) {
+        for s in self.vm.slots.iter_mut() {
+            if s.status == SS_PAUSED {
+                s.delay -= amount;
+                if s.delay < 0 {
+                    s.status = SS_RUNNING;
+                    s.delay = 0;
                 }
             }
         }

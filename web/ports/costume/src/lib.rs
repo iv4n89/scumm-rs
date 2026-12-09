@@ -878,6 +878,37 @@ impl ActorCostume {
         *self = ActorCostume::new();
     }
 
+    /// Serializa el estado (para partidas guardadas).
+    pub fn to_words(&self) -> Vec<u16> {
+        let mut v = Vec::with_capacity(4 * NUM_LIMBS + 4);
+        v.extend_from_slice(&self.curpos);
+        v.extend_from_slice(&self.start);
+        v.extend_from_slice(&self.end);
+        v.extend_from_slice(&self.frame);
+        v.push(self.stopped);
+        v.push(self.chore);
+        v.push(self.anim_counter);
+        v.push(self.sound_counter as u16);
+        v
+    }
+
+    /// Inverso de to_words. Devuelve false si el tamano no cuadra.
+    pub fn from_words(&mut self, v: &[u16]) -> bool {
+        if v.len() != 4 * NUM_LIMBS + 4 {
+            return false;
+        }
+        self.curpos.copy_from_slice(&v[0..NUM_LIMBS]);
+        self.start.copy_from_slice(&v[NUM_LIMBS..2 * NUM_LIMBS]);
+        self.end.copy_from_slice(&v[2 * NUM_LIMBS..3 * NUM_LIMBS]);
+        self.frame.copy_from_slice(&v[3 * NUM_LIMBS..4 * NUM_LIMBS]);
+        let t = &v[4 * NUM_LIMBS..];
+        self.stopped = t[0];
+        self.chore = t[1];
+        self.anim_counter = t[2];
+        self.sound_counter = t[3] as u8;
+        true
+    }
+
     /// Coreografia actual (Actor::_frame).
     pub fn chore(&self) -> u16 {
         self.chore

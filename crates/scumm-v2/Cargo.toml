@@ -1,0 +1,16 @@
+[package]
+name = "scumm-v2"
+description = "Motor SCUMM v2 (Maniac Mansion, Zak McKracken) en Rust, con exportaciones para WASM"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+# La plantilla web (web/) viaja con el crate: los ports la copian.
+include = ["src/**", "web/**", "Cargo.toml"]
+
+[dependencies]
+scumm-charset = { path = "../scumm-charset" }
+scumm-costume = { path = "../scumm-costume" }
+scumm-objimage = { path = "../scumm-objimage" }
+scumm-sound = { path = "../scumm-sound" }
+scumm-actor = { path = "../scumm-actor" }

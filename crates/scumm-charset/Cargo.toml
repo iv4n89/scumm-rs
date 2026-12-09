@@ -1,0 +1,13 @@
+[package]
+name = "scumm-charset"
+description = "Fuente de texto (charset) de SCUMM v2"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[lib]
+path = "src/lib.rs"
+
+[dependencies]
+# Sin dependencias externas a proposito.

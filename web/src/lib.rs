@@ -182,6 +182,12 @@ pub extern "C" fn mm_actor_y(id: usize) -> i32 {
     ENGINE.with(|e| e.borrow().actors.get(id).map(|a| a.y).unwrap_or(0))
 }
 
+/// Caja actual de un actor (depuracion).
+#[no_mangle]
+pub extern "C" fn mm_actor_box(id: usize) -> i32 {
+    ENGINE.with(|e| e.borrow().actors.get(id).map(|a| a.walkbox as i32).unwrap_or(-1))
+}
+
 /// Sala en la que esta un actor.
 #[no_mangle]
 pub extern "C" fn mm_actor_room(id: usize) -> i32 {

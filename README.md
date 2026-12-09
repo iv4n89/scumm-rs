@@ -43,6 +43,45 @@ prompts/           prompt para encargar un port a un agente
 .claude/skills/    skill scumm-port: el proceso de port paso a paso
 ```
 
+## Qué hace falta del juego
+
+**Qué ficheros.** Solo los `.LFL` de la versión de **DOS** de un juego
+SCUMM v2: `00.LFL` (el índice) y `01.LFL` … `NN.LFL` (uno por sala). En
+Maniac Mansion V2 son `00.LFL` … `53.LFL`.
+
+* Tienen que estar **todos** los números de la serie: la web los pide uno a
+  uno hasta `lastLfl` (`game.js`) y se para en el primero que falte.
+* Van **tal cual vienen en el disco**, cifrados. El motor los descifra;
+  `tools/lfl_decode.py` solo hace falta para inspeccionarlos o para los
+  tests.
+* Los nombres, con dos cifras y `.LFL` en **mayúsculas**: GitHub Pages
+  distingue mayúsculas y minúsculas. Si tu copia trae `00.lfl`, renómbralos.
+* El ejecutable (`MANIAC.EXE`…), los `.BAT` y demás no se usan. La fuente de
+  texto no está en los datos: el motor la lleva (tablas de ScummVM).
+
+**Cómo saber si sirven.** Descifra el índice
+(`python3 tools/lfl_decode.py <datos> /tmp/lfl`) y mira los dos primeros
+bytes de `/tmp/lfl/decoded/00.LFL`: tienen que ser `00 01` (el magic
+`0x0100`, índice v2 «enhanced»). Sin descifrar se
+ven como `FF FE`: `od -An -tx1 -N2 00.LFL` basta para comprobarlo. Otros valores son otras versiones que el
+motor no soporta: `31 0A` = v1, `32 01` = C64 y `43 46` = NES. Si no hay
+`00.LFL`, sino ficheros `.LEC` o `000.LFL`, es SCUMM v3 o posterior.
+
+**Dónde ponerlos.** Nunca en este repositorio. Hay tres sitios, según el
+uso:
+
+| Para qué | Dónde | Notas |
+|---|---|---|
+| Copia original | `gamedata/` en la raíz del port (en `.gitignore`), o cualquier carpeta fuera de los repositorios | No se modifica: se trabaja sobre copias. Es la ruta que pide `prompts/portar-juego.md` |
+| Servirlos en la web | `web/data/` del port | `build.sh` los copia a `dist/data/`. Súbelos al repositorio del port solo si decides publicarlos: son de sus propietarios. Si no, pon `web/data/` en `.gitignore` y explica en el README del port cómo copiarlos |
+| Tests con datos reales | Los descifrados, donde apunte `SCUMM_LFL_DIR` (por ejemplo `decomp/lfl/decoded`, en `.gitignore`) | Ver [Tests](#tests) |
+
+**Opcional: música.** Ficheros `.mp3` en `web/music/` del port, con
+`loops.json` para los bucles, y el reparto en `game.js` (campo `music`,
+explicado en
+[`game.example.js`](crates/scumm-v2/web/game.example.js)). El port de Maniac
+Mansion usa así la banda sonora de NES.
+
 ## Portar con un agente
 
 `prompts/portar-juego.md` es un prompt para rellenar y mandar a Claude Code,
@@ -67,7 +106,9 @@ las diferencias conocidas de ScummVM entre Maniac y Zak.
 ## Hacer un port
 
 Un port es un crate `cdylib` que depende de `scumm-v2`, registra su perfil
-de juego y publica la plantilla web con su `game.js` y sus datos. El de
+de juego y publica la plantilla web con su `game.js` y sus datos (ver
+[Qué hace falta del juego](#qué-hace-falta-del-juego)). La skill trae la
+plantilla completa en `.claude/skills/scumm-port/plantilla/`. El de
 Maniac Mansion sirve de ejemplo completo:
 [iv4n89/maniac](https://github.com/iv4n89/maniac) (`web/`).
 
@@ -136,7 +177,7 @@ web=$(dirname "$(cargo metadata --format-version 1 \
   | python3 -c 'import json,sys; print(next(p["manifest_path"] for p in json.load(sys.stdin)["packages"] if p["name"]=="scumm-v2"))')")/web
 mkdir -p dist && cp "$web"/index.html "$web"/main.js "$web"/crt.js dist/
 cp game.js target/wasm32-unknown-unknown/release/zak_web.wasm dist/
-cp -r data dist/        # 00.LFL ... NN.LFL tal cual vienen en el disco
+cp -r data dist/        # web/data/: 00.LFL ... NN.LFL (ver «Qué hace falta del juego»)
 ```
 
 Si el port tiene su propio `index.html` o `crt.js`, basta con copiarlo

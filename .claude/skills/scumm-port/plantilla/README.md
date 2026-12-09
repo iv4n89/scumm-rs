@@ -30,7 +30,14 @@ python3 -m http.server -d dist       # y abrir http://localhost:8000
 La versión del motor queda fijada en `web/Cargo.lock`; para pasar a la
 última: `cargo update -p scumm-v2`.
 
+## Datos del juego
+
+Hacen falta los `.LFL` de la versión de DOS (`00.LFL` … `{{ULTIMO_LFL}}.LFL`,
+tal cual vienen en el disco y con el nombre en mayúsculas) en `web/data/`.
+<!-- Si se publican: "Están incluidos en el repositorio". Si no: "No se
+incluyen: cópialos ahí desde tu copia del juego antes de ./build.sh". -->
+Los juegos y sus datos son de sus propietarios.
+
 ## Licencia
 
-GPL-2.0-or-later, como scumm-rs (derivado de ScummVM). El juego y sus datos
-son de sus propietarios.
+GPL-2.0-or-later, como scumm-rs (derivado de ScummVM).

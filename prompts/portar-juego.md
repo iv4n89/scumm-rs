@@ -1,5 +1,8 @@
 # Prompt: portar un juego SCUMM v2 a scumm-rs
 
+Antes, ten a mano los `.LFL` del juego (qué ficheros y dónde: README de
+scumm-rs, «Qué hace falta del juego»).
+
 Rellena los campos entre `<...>`, borra las opciones que no apliquen y
 manda el bloque de abajo al agente (Claude Code), lanzado desde un clon de
 scumm-rs para que encuentre la skill `scumm-port`
@@ -20,7 +23,8 @@ Juego
 - Juego: <Zak McKracken and the Alien Mindbenders>
 - Versión que creo que es: <DOS, EGA, v2 "enhanced">   (compruébalo tú)
 - Idioma de los datos: <inglés>
-- Datos originales (solo lectura, no los modifiques): <ruta/a/los/LFL>
+- Datos originales (solo lectura, no los modifiques): <ruta a la carpeta
+  con 00.LFL … NN.LFL de la versión de DOS, por ejemplo <port>/gamedata/>
 - Música opcional: <ninguna | ruta a mp3 y notas de qué suena dónde>
 
 Repositorios

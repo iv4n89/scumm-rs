@@ -1,4 +1,7 @@
 target/
 web/dist/
+# Copia original del juego y datos descifrados para inspeccionar o probar.
+gamedata/
+decomp/
 # Si los datos del juego no se publican, descomenta:
 # web/data/

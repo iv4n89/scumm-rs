@@ -664,6 +664,99 @@ impl Actor {
         snap.speak(self.id, self.talk_pos_x, self.talk_pos_y, self.talk_color, text);
     }
 
+    // --- Guardado -------------------------------------------------------
+
+    /// Serializa todo el estado del actor como enteros (para partidas
+    /// guardadas). El orden lo fija from_words.
+    pub fn to_words(&self) -> Vec<i32> {
+        let w = &self.walkdata;
+        let pw = self.pending_walk;
+        vec![
+            self.id as i32,
+            self.pos.x, self.pos.y,
+            self.walkbox,
+            self.moving as i32,
+            self.facing as i32, self.target_facing as i32,
+            self.frame as i32, self.costume as i32, self.room as i32,
+            self.speedx as i32, self.speedy as i32,
+            self.step_x as i32, self.step_threshold as i32,
+            self.facing_xy_ratio,
+            self.init_frame as i32, self.walk_frame as i32, self.stand_frame as i32,
+            self.talk_start_frame as i32, self.talk_stop_frame as i32,
+            w.dest.x, w.dest.y, w.destbox, w.destdir,
+            w.cur.x, w.cur.y, w.curbox,
+            w.next.x, w.next.y, w.point3.x, w.point3.y,
+            w.delta_x_factor, w.delta_y_factor,
+            w.xfrac as i32, w.yfrac as i32, w.x_add as i32, w.y_add as i32,
+            w.facing as i32,
+            self.visible as i32, self.ignore_boxes as i32, self.ignore_turns as i32,
+            self.need_redraw as i32, self.talk_color as i32,
+            self.talk_pos_x, self.talk_pos_y,
+            self.is_player as i32, self.anim_finished as i32,
+            pw.is_some() as i32,
+            pw.map(|p| p.0).unwrap_or(0), pw.map(|p| p.1).unwrap_or(0), pw.map(|p| p.2).unwrap_or(0),
+        ]
+    }
+
+    /// Inverso de to_words. Devuelve false si el tamano no cuadra.
+    pub fn from_words(&mut self, v: &[i32]) -> bool {
+        if v.len() != Self::WORDS {
+            return false;
+        }
+        let mut it = v.iter().copied();
+        let mut n = || it.next().unwrap_or(0);
+        self.id = n() as usize;
+        self.pos = Point { x: n(), y: n() };
+        self.walkbox = n();
+        self.moving = n() as u8;
+        self.facing = n() as u16;
+        self.target_facing = n() as u16;
+        self.frame = n() as u8;
+        self.costume = n() as u16;
+        self.room = n() as u8;
+        self.speedx = n() as u32;
+        self.speedy = n() as u32;
+        self.step_x = n() as u32;
+        self.step_threshold = n() as u32;
+        self.facing_xy_ratio = n();
+        self.init_frame = n() as u8;
+        self.walk_frame = n() as u8;
+        self.stand_frame = n() as u8;
+        self.talk_start_frame = n() as u8;
+        self.talk_stop_frame = n() as u8;
+        let w = &mut self.walkdata;
+        w.dest = Point { x: n(), y: n() };
+        w.destbox = n();
+        w.destdir = n();
+        w.cur = Point { x: n(), y: n() };
+        w.curbox = n();
+        w.next = Point { x: n(), y: n() };
+        w.point3 = Point { x: n(), y: n() };
+        w.delta_x_factor = n();
+        w.delta_y_factor = n();
+        w.xfrac = n() as u16;
+        w.yfrac = n() as u16;
+        w.x_add = n() as u16;
+        w.y_add = n() as u16;
+        w.facing = n() as u8;
+        self.visible = n() != 0;
+        self.ignore_boxes = n() != 0;
+        self.ignore_turns = n() != 0;
+        self.need_redraw = n() != 0;
+        self.talk_color = n() as u8;
+        self.talk_pos_x = n();
+        self.talk_pos_y = n();
+        self.is_player = n() != 0;
+        self.anim_finished = n() != 0;
+        let has = n() != 0;
+        let p = (n(), n(), n());
+        self.pending_walk = if has { Some(p) } else { None };
+        true
+    }
+
+    /// Numero de enteros de to_words.
+    pub const WORDS: usize = 51;
+
     // --- Operaciones para el integrador ------------------------------------
 
     /// Fija _pos sin ajustar a cajas (putActor de un actor fuera de la sala
@@ -784,5 +877,22 @@ impl Actor {
     /// _needRedraw antes de que update() lo limpie.
     pub fn needs_redraw(&self) -> bool {
         self.need_redraw
+    }
+}
+
+#[cfg(test)]
+mod save_tests {
+    use super::*;
+
+    #[test]
+    fn words_roundtrip() {
+        let mut a = Actor::new(3);
+        a.walk_to(10, 20);
+        a.face_degrees(90);
+        let v = a.to_words();
+        assert_eq!(v.len(), Actor::WORDS);
+        let mut b = Actor::new(0);
+        assert!(b.from_words(&v));
+        assert_eq!(b.to_words(), v);
     }
 }

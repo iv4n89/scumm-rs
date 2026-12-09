@@ -64,7 +64,7 @@ pub const SCRIPT_NUM_ENCD: i32 = 10002;
 pub const SCRIPT_NUM_EXCD: i32 = 10001;
 /// Guion de la frase (SENTENCE_SCRIPT).
 pub const SENTENCE_SCRIPT: i32 = 2;
-/// Guion de arranque (bootscript) de Maniac Mansion v2.
+/// Guion de arranque (bootscript) de SCUMM v2.
 ///
 /// Verificado sobre los datos: el guion global 1 empieza por
 /// `1a 0b 19 00` (VAR_NUM_ACTOR = 25) y `1a 00 03 00` (VAR_EGO = 3).
@@ -914,7 +914,7 @@ impl Engine {
         self.run_bootscript();
     }
 
-    /// Ejecuta el guion de arranque (script 2 en Maniac Mansion v2).
+    /// Ejecuta el guion de arranque (el script 1 en SCUMM v2).
     pub fn run_bootscript(&mut self) {
         self.run_script(BOOTSCRIPT, false, false);
     }

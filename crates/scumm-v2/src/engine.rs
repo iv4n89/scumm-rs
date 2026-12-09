@@ -152,7 +152,9 @@ pub struct Engine {
     pub key_hints: bool,
     /// Avisos de callejon sin salida.
     pub dead_ends: crate::deadends::DeadEnds,
-    /// Menu, ayuda, panel de chavales y avisos (menu.rs).
+    /// Perfil del juego (profile.rs).
+    pub profile: &'static crate::profile::GameProfile,
+    /// Menu, ayuda, panel de personajes y avisos (menu.rs).
     pub ui: crate::menu::Ui,
     /// Reparto de la pantalla (layout.rs).
     pub layout: crate::layout::Layout,
@@ -268,6 +270,7 @@ impl Engine {
             hotspot: None,
             key_hints: false,
             dead_ends: Default::default(),
+            profile: crate::profile::current(),
             ui: Default::default(),
             layout: Default::default(),
             rng: crate::support::Rng::new(),

@@ -1,4 +1,4 @@
-//! Tabla de opcodes de SCUMM v2 (Maniac Mansion V2, DOS/EGA).
+//! Tabla de opcodes de SCUMM v2 (DOS/EGA).
 //!
 //! Referencia: ScummVM engines/scumm/script_v2.cpp (`setupOpcodes` y los
 //! `o2_*`), script_v5.cpp (los `o5_*` que v2 hereda), script_v3.cpp

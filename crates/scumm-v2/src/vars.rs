@@ -1,4 +1,4 @@
-//! Tabla de variables de SCUMM v2 (Maniac Mansion V2, DOS/EGA).
+//! Tabla de variables de SCUMM v2 (DOS/EGA).
 //!
 //! Referencia: ScummVM engines/scumm/vars.cpp (ScummEngine_v2::setupScummVars)
 //! y engines/scumm/script_v2.cpp (ScummEngine_v2::readVar / writeVar).

@@ -1,6 +1,6 @@
 //! Pantalla y paleta.
 
-/// Resolucion logica de Maniac Mansion V2 (EGA).
+/// Resolucion logica de SCUMM v2 (EGA).
 pub const SCREEN_W: usize = 320;
 pub const SCREEN_H: usize = 200;
 

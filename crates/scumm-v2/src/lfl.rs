@@ -1,4 +1,4 @@
-//! Decodificacion de los ficheros .LFL de Maniac Mansion V2 (SCUMM v2, DOS).
+//! Decodificacion de los ficheros .LFL de SCUMM v2 (DOS).
 //!
 //! Formato, verificado sobre los 54 ficheros de gamedata/:
 //!

@@ -1,4 +1,7 @@
-//! Maniac Mansion V2 (SCUMM v2, DOS) portado a Rust/WASM.
+//! Motor SCUMM v2 (Maniac Mansion, Zak McKracken) en Rust/WASM.
+//!
+//! Cada juego es un port: un crate cdylib que depende de este, registra su
+//! perfil con [`game!`] (ver profile.rs) y publica la plantilla web de web/.
 //!
 //! Derivado del motor de ScummVM (GPL-2.0-or-later); este proyecto mantiene
 //! esa licencia.
@@ -21,6 +24,7 @@ pub mod input;
 pub mod lfl;
 pub mod object;
 pub mod opcodes;
+pub mod profile;
 pub mod render;
 pub mod room;
 pub mod save;
@@ -29,9 +33,15 @@ pub mod support;
 pub mod text;
 pub mod vars;
 
+pub use engine::Engine;
+pub use profile::{DeadEnd, GameProfile};
+
+// Los tests del propio motor no tienen port que registre un perfil.
+#[cfg(test)]
+game!(GameProfile::DEFAULT);
+
 use std::cell::RefCell;
 
-use engine::Engine;
 use gfx::SCREEN_W;
 
 thread_local! {
@@ -471,7 +481,7 @@ thread_local! {
     static REPORT: RefCell<Vec<u8>> = const { RefCell::new(Vec::new()) };
 }
 
-/// Prepara el informe de los chavales (kids.rs) y devuelve su longitud;
+/// Prepara el informe de los personajes (kids.rs) y devuelve su longitud;
 /// el texto se lee en `mm_report_ptr`.
 #[no_mangle]
 pub extern "C" fn mm_kids_report() -> usize {

@@ -1,5 +1,5 @@
 //! Interfaz propia dibujada dentro del juego (no esta en el original): menu
-//! de opciones, ayuda de teclado, panel de chavales y avisos breves.
+//! de opciones, ayuda de teclado, panel de personajes y avisos breves.
 //!
 //! Se abre con el icono de la esquina superior derecha, con ESC cuando no
 //! hay escena que saltar o con F1 (la ayuda). Mientras esta abierta el
@@ -174,7 +174,9 @@ impl Engine {
         }
         v.push((Item::SaveLoad, b"Guardar o cargar".to_vec(), true));
         v.push((Item::Rewind, b"Volver atras".to_vec(), self.rewind.can_rewind()));
-        v.push((Item::Kids, b"Chavales".to_vec(), true));
+        if !self.profile.party.is_empty() {
+            v.push((Item::Kids, self.profile.party_label.as_bytes().to_vec(), true));
+        }
         v.push((
             Item::FastForward,
             format!("Velocidad: {}", if ui.opt(UiOption::FastForward) { "x4" } else { "normal" }).into_bytes(),
@@ -562,7 +564,8 @@ impl Engine {
             Overlay::Help => self.draw_text_panel(screen, b"AYUDA DE TECLADO", &help_lines()),
             Overlay::Kids => {
                 let lines = self.kids_lines();
-                self.draw_text_panel(screen, b"CHAVALES", &lines);
+                let title = self.profile.party_label.to_ascii_uppercase();
+                self.draw_text_panel(screen, title.as_bytes(), &lines);
             }
             Overlay::Rewind => self.draw_rewind(screen),
         }
@@ -602,7 +605,7 @@ impl Engine {
         let items = self.menu_items();
         let (frame, rows) = self.menu_layout(&items);
         Self::draw_frame(screen, frame);
-        let title = b"MANIAC MANSION";
+        let title = self.profile.title.as_bytes();
         let tx = frame.left + (frame.right - frame.left - self.text_width(title)) / 2;
         self.text(screen, tx, frame.top + 4, title, LIGHT_MAGENTA);
         for (i, ((_, label, enabled), r)) in items.iter().zip(&rows).enumerate() {
@@ -651,7 +654,7 @@ impl Engine {
         self.text(screen, left + 6, top + 3, text, WHITE);
     }
 
-    /// Lineas del panel de chavales (kids.rs), partidas a lo ancho.
+    /// Lineas del panel de personajes (kids.rs), partidas a lo ancho.
     fn kids_lines(&self) -> Vec<(Vec<u8>, u8)> {
         let report = self.kids_report();
         let mut out = Vec::new();
@@ -688,7 +691,7 @@ impl Engine {
             out.push((cur_line, GREEN));
         }
         if out.is_empty() {
-            out.push((b"Aun no hay chavales en juego.".to_vec(), WHITE));
+            out.push((b"Aun no hay nadie en juego.".to_vec(), WHITE));
         }
         out
     }

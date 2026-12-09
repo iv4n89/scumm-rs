@@ -1,4 +1,4 @@
-//! Formato de sala de SCUMM v2 (Maniac Mansion V2, EGA).
+//! Formato de sala de SCUMM v2 (EGA).
 //!
 //! Referencia: ScummVM engines/scumm/room.cpp
 //! (ScummEngine_v3old::setupRoomSubBlocks) y engines/scumm/gfx.cpp

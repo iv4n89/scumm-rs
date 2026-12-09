@@ -22,9 +22,19 @@ const OWNER_USED_UP: u8 = 14;
 
 /// Tiempo que se ve el aviso, en ticks de 60 Hz.
 const SHOW_TICKS: u32 = 7 * 60;
+/// VAR_CURSORSTATE durante las escenas.
+const CURSOR_CUTSCENE: i32 = 200;
 
 const OBJ_PAINT_REMOVER: i32 = 200; // aguarras
 const OBJ_PAINT_BLOTCH: i32 = 101; // mancha de pintura (sala 27)
+const OBJ_TOOLS: i32 = 152; // herramientas (maletero del Edsel)
+const OBJ_WIRES: i32 = 225; // cables electricos (sala 15)
+/// Objetos sin nombre de la sala 16 que el juego enciende al despegar el
+/// Edsel (el garaje pasa a ser el crater, sala 52).
+const OBJ_EDSEL_GONE: [i32; 2] = [134, 186];
+const INTRINSIC: u8 = crate::object::K_OBJECT_STATE_INTRINSIC;
+/// Actores de los chavales.
+const KIDS: std::ops::RangeInclusive<u8> = 1..=7;
 
 pub struct Rule {
     /// Texto del aviso, en lineas de 40 caracteres como mucho, sin tildes.
@@ -39,14 +49,34 @@ fn paint_remover_wasted(e: &Engine) -> bool {
     e.objs.get_owner(OBJ_PAINT_REMOVER) == OWNER_USED_UP && e.objs.get_state(OBJ_PAINT_BLOTCH) == 0
 }
 
-pub const RULES: &[Rule] = &[Rule {
-    text: &[
-        "Se ha gastado el aguarras y la mancha",
-        "de pintura sigue ahi: ya no se puede",
-        "terminar la partida.",
-    ],
-    check: paint_remover_wasted,
-}];
+/// Las herramientas del maletero hacen falta para arreglar los cables
+/// (sin luz no hay codigo del laboratorio). Si el Edsel despega con ellas
+/// dentro y los cables siguen rotos, ya no se pueden recuperar. El guion de
+/// los cables les enciende el estado intrinseco al arreglarlos.
+fn edsel_left_with_tools(e: &Engine) -> bool {
+    let gone = OBJ_EDSEL_GONE.iter().any(|&o| e.objs.get_state(o) & INTRINSIC != 0);
+    gone && !KIDS.contains(&e.objs.get_owner(OBJ_TOOLS)) && e.objs.get_state(OBJ_WIRES) & INTRINSIC == 0
+}
+
+pub const RULES: &[Rule] = &[
+    Rule {
+        text: &[
+            "Se ha gastado el aguarras y la mancha",
+            "de pintura sigue ahi: ya no se puede",
+            "terminar la partida.",
+        ],
+        check: paint_remover_wasted,
+    },
+    Rule {
+        text: &[
+            "El coche ha despegado con las",
+            "herramientas en el maletero y sin",
+            "ellas no se arreglan los cables: ya no",
+            "se puede terminar la partida.",
+        ],
+        check: edsel_left_with_tools,
+    },
+];
 
 #[derive(Default)]
 pub struct DeadEnds {
@@ -61,8 +91,14 @@ pub struct DeadEnds {
 impl Engine {
     /// Comprueba las reglas; se llama una vez por vuelta del bucle.
     pub fn dead_ends_tick(&mut self, ticks: u32) {
+        // Durante una escena no se ve y la cuenta vuelve a empezar, para que
+        // se lea entero al terminar (el error suele disparar una escena).
         if let Some((rule, left)) = self.dead_ends.showing {
-            self.dead_ends.showing = left.checked_sub(ticks).filter(|&l| l > 0).map(|l| (rule, l));
+            self.dead_ends.showing = if self.in_cutscene() {
+                Some((rule, SHOW_TICKS))
+            } else {
+                left.checked_sub(ticks).filter(|&l| l > 0).map(|l| (rule, l))
+            };
         }
         if self.room == 0 {
             return;
@@ -82,6 +118,10 @@ impl Engine {
         }
     }
 
+    fn in_cutscene(&self) -> bool {
+        self.vars.read(crate::vars::VAR_CURSORSTATE) == CURSOR_CUTSCENE
+    }
+
     /// Indice de la ultima regla que ha saltado (y la olvida), o None.
     pub fn take_dead_end(&mut self) -> Option<usize> {
         self.dead_ends.pending.take()
@@ -89,7 +129,7 @@ impl Engine {
 
     /// Recuadro con el aviso en mitad de la zona de juego.
     pub fn draw_dead_end(&self, screen: &mut Surface) {
-        let Some((rule, _)) = self.dead_ends.showing else { return };
+        let Some((rule, _)) = self.dead_ends.showing.filter(|_| !self.in_cutscene()) else { return };
         let lines: Vec<&str> = RULES[rule]
             .text
             .iter()

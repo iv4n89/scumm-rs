@@ -401,6 +401,25 @@ function syncSlots() {
   }
 }
 
+// --- autoguardado ---------------------------------------------------------
+// Hueco 0 (fuera de la barra y del menu del juego, que usan 1..). Se guarda
+// al ocultar o cerrar la pagina (en movil el navegador puede matar la
+// pestana sin avisar) y cada minuto; al abrir la web se continua desde ahi.
+
+const AUTOSAVE_SLOT = 0;
+const AUTOSAVE_MS = 60000;
+const NO_AUTOSAVE_ROOMS = new Set([45, 33, 50]);   // titulo, intro, menu
+
+function autosave() {
+  if (ex === null || NO_AUTOSAVE_ROOMS.has(ex.mm_current_room())) return;
+  if (ex.mm_save_state(AUTOSAVE_SLOT) === 0) syncSlots();
+}
+
+function forgetAutosave() {
+  localStorage.removeItem(SLOT_KEY(AUTOSAVE_SLOT));
+  slotLen[AUTOSAVE_SLOT] = ex.mm_slot_len(AUTOSAVE_SLOT);   // que syncSlots no lo reescriba
+}
+
 function currentSlot() {
   const n = Number(slotInput.value);
   if (!Number.isInteger(n) || n < 1 || n >= NUM_SLOTS) {
@@ -439,6 +458,8 @@ async function boot() {
   } else {
     ex.mm_start_game();
   }
+  const resumed = debugRoom === null && ex.mm_slot_len(AUTOSAVE_SLOT) > 0
+    && ex.mm_load_state(AUTOSAVE_SLOT) === 0;
 
   const image = ctx.createImageData(SCREEN_W, SCREEN_H);
   const tickMs = 1000 / (Number(params.get('fps')) || TICKS_PER_SECOND);
@@ -480,9 +501,15 @@ async function boot() {
   requestAnimationFrame(frame);
   loadMusicLoops();
 
-  setMsg(debugRoom !== null ? 'sala ' + debugRoom : 'listo');
+  setMsg(debugRoom !== null ? 'sala ' + debugRoom
+    : resumed ? 'continúas donde lo dejaste (Nueva para empezar de cero)' : 'listo');
   installInput();
   installUi();
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'hidden') autosave();
+  });
+  window.addEventListener('pagehide', autosave);
+  setInterval(autosave, AUTOSAVE_MS);
 }
 
 // --- entrada -------------------------------------------------------------
@@ -546,6 +573,11 @@ function installInput() {
   window.addEventListener('keydown', (e) => {
     if (e.ctrlKey || e.metaKey || e.altKey) return;
     if (e.target instanceof HTMLInputElement) return;
+    if (e.key === 'Backspace') {
+      e.preventDefault();
+      rewind();
+      return;
+    }
     let code = 0;
     const fkey = /^F([1-9])$/.exec(e.key);
     if (fkey) code = 314 + Number(fkey[1]);   // F1..F9 -> 315..323 (F5: menu)
@@ -560,11 +592,27 @@ function installInput() {
   });
 }
 
+// Maquina del tiempo: el motor guarda una instantanea cada 5 s (5 minutos).
+function rewind() {
+  ensureAudio();
+  const secs = ex.mm_rewind();
+  setMsg(secs < 0 ? 'no hay nada a lo que volver' : 'has vuelto ' + secs + ' s atrás');
+}
+
 function installUi() {
+  const btnRewind = document.getElementById('btn-rewind');
+  btnRewind.addEventListener('click', rewind);
+  setInterval(() => {
+    const age = ex.mm_rewind_age();
+    btnRewind.disabled = age < 0;
+    btnRewind.textContent = age < 0 ? '⟲ Atrás' : '⟲ ' + age + ' s';
+  }, 500);
+
   document.getElementById('btn-new').addEventListener('click', () => {
     ensureAudio();
     stopAllSounds();
     ex.mm_start_game();
+    forgetAutosave();
     setMsg('partida nueva');
   });
 

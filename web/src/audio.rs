@@ -37,6 +37,8 @@ const TICKS_PER_SECOND: u64 = 60;
 thread_local! {
     /// Cola de eventos pendientes, ya serializada.
     static EVENTS: RefCell<Vec<u8>> = const { RefCell::new(Vec::new()) };
+    /// Sonidos en bucle que JS reproduce en continuo: un Player vivo por id.
+    static STREAMS: RefCell<Vec<(i32, Player)>> = const { RefCell::new(Vec::new()) };
     /// Ultimo PCM renderizado (i16 LE mono).
     static PCM: RefCell<Vec<i16>> = const { RefCell::new(Vec::new()) };
     /// Sonidos en curso con su caducidad: (id, frame de inicio, frames de
@@ -133,6 +135,41 @@ impl Engine {
         push_event(1, id);
     }
 
+    /// Abre un flujo continuo para el sonido `id` (los que se repiten en
+    /// bucle: una "pasada" renderizada no sirve, porque el bucle puede volver
+    /// a mitad del tema o no tener final detectable).
+    pub fn audio_stream_open(&mut self, id: i32, rate: u32) -> bool {
+        let Some(res) = sound_resource(&self.game, id) else {
+            return false;
+        };
+        let player = Player::with_timbre(&res, clamp_rate(rate), pick_timbre(&res));
+        STREAMS.with(|st| {
+            let mut st = st.borrow_mut();
+            st.retain(|e| e.0 != id);
+            st.push((id, player));
+        });
+        true
+    }
+
+    /// Siguientes `n` muestras del flujo `id` en el buffer PCM. Devuelve
+    /// cuantas hay (0 si el flujo no existe o el sonido termino).
+    pub fn audio_stream_read(&mut self, id: i32, n: usize) -> usize {
+        let pcm = STREAMS.with(|st| {
+            let mut st = st.borrow_mut();
+            match st.iter_mut().find(|e| e.0 == id) {
+                Some((_, player)) => render_bounded(player, n.min(MAX_RATE as usize * 4)),
+                None => Vec::new(),
+            }
+        });
+        let len = pcm.len();
+        PCM.with(|p| *p.borrow_mut() = pcm);
+        len
+    }
+
+    pub fn audio_stream_close(&mut self, id: i32) {
+        STREAMS.with(|st| st.borrow_mut().retain(|e| e.0 != id));
+    }
+
     /// Un sonido para.
     pub fn audio_stop(&mut self, id: i32) {
         let Some(pos) = self.sounds_running.iter().position(|&s| s == id) else {
@@ -146,6 +183,7 @@ impl Engine {
     /// Paran todos.
     pub fn audio_stop_all(&mut self) {
         self.sounds_running.clear();
+        STREAMS.with(|st| st.borrow_mut().clear());
         PLAYING.with(|p| p.borrow_mut().clear());
         push_event(3, 0);
     }

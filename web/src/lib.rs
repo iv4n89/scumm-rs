@@ -324,6 +324,24 @@ pub extern "C" fn mm_render_sound(id: i32, rate: u32) -> usize {
     ENGINE.with(|e| e.borrow_mut().audio_render(id, rate))
 }
 
+/// Abre un flujo continuo para un sonido en bucle. Devuelve 1 si se pudo.
+#[no_mangle]
+pub extern "C" fn mm_sound_stream_open(id: i32, rate: u32) -> u32 {
+    ENGINE.with(|e| e.borrow_mut().audio_stream_open(id, rate) as u32)
+}
+
+/// Siguientes `n` muestras del flujo en el buffer PCM (mm_sound_pcm_ptr).
+#[no_mangle]
+pub extern "C" fn mm_sound_stream_read(id: i32, n: usize) -> usize {
+    ENGINE.with(|e| e.borrow_mut().audio_stream_read(id, n))
+}
+
+/// Cierra el flujo de un sonido.
+#[no_mangle]
+pub extern "C" fn mm_sound_stream_close(id: i32) {
+    ENGINE.with(|e| e.borrow_mut().audio_stream_close(id));
+}
+
 /// Puntero al ultimo PCM renderizado (i16 LE mono).
 #[no_mangle]
 pub extern "C" fn mm_sound_pcm_ptr() -> *const i16 {

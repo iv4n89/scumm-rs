@@ -1,0 +1,435 @@
+//! Nucleo del motor: estado global, carga de sala y bucle de frame.
+//!
+//! Referencia: ScummVM engines/scumm/scumm.cpp (resetScumm, setupScumm),
+//! engines/scumm/room.cpp (startScene, setupRoomSubBlocks,
+//! resetRoomSubBlocks) y engines/scumm/object.cpp.
+
+use crate::gfx::{Framebuffer, SCREEN_H, SCREEN_W};
+use crate::lfl::Game;
+use crate::object::{self, ObcdBase, Objects};
+use crate::room;
+use crate::script::{ScriptVm, Where};
+use crate::vars::{self, Vars};
+
+/// Actor minimo: el modulo de actores sustituira este estado.
+#[derive(Clone, Debug)]
+pub struct Actor {
+    pub number: i32,
+    pub room: i32,
+    pub x: i32,
+    pub y: i32,
+    pub facing: i32,
+    pub moving: bool,
+    pub costume: i32,
+    pub talk_color: u8,
+    pub elevation: i32,
+    pub walkbox: u8,
+    pub anim: u8,
+    pub frame: u8,
+    pub palette: [u8; 16],
+    pub sound: [i32; 4],
+    /// Visible en la sala actual.
+    pub visible: bool,
+    pub need_redraw: bool,
+    /// Ancho en pixeles (para el hit-test aproximado).
+    pub width: i32,
+    /// Destino del paseo, en unidades gruesas.
+    pub walk_x: i32,
+    pub walk_y: i32,
+    /// Direccion a la que quiere girar (-1 = ninguna).
+    pub target_facing: i32,
+}
+
+impl Actor {
+    pub fn new(number: i32) -> Self {
+        Actor {
+            number,
+            room: 0,
+            x: 0,
+            y: 0,
+            facing: 0,
+            moving: false,
+            costume: 0,
+            talk_color: 15,
+            elevation: 0,
+            walkbox: 0xFF,
+            anim: 0,
+            frame: 0,
+            palette: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15],
+            sound: [0; 4],
+            visible: true,
+            need_redraw: true,
+            width: 16,
+            walk_x: 0,
+            walk_y: 0,
+            target_facing: -1,
+        }
+    }
+
+    pub fn is_in_current_room(&self, room: i32) -> bool {
+        self.room == room
+    }
+}
+
+/// Ranura de verbo (ScummVM VerbSlot).
+#[derive(Clone, Debug, Default)]
+pub struct VerbSlot {
+    pub verbid: i32,
+    pub curmode: u8,
+    pub color: u8,
+    pub hicolor: u8,
+    pub dimcolor: u8,
+    pub left: i32,
+    pub top: i32,
+    pub right: i32,
+    pub bottom: i32,
+    pub orig_left: i32,
+    pub key: u8,
+    pub prep: u8,
+    pub center: bool,
+    pub name: Vec<u8>,
+}
+
+/// Entrada de la frase (ScummVM SentenceTab).
+#[derive(Clone, Copy, Debug, Default)]
+pub struct SentenceTab {
+    pub verb: i32,
+    pub object_a: i32,
+    pub object_b: i32,
+    pub preposition: bool,
+    pub freeze_count: u8,
+}
+
+pub const NUM_SENTENCE: usize = 6;
+pub const NUM_VERBS: usize = 100;
+pub const NUM_ACTORS: usize = 25;
+
+/// Estado de la interfaz de usuario (USERSTATE_* de ScummVM, scumm.h:226).
+pub const USERSTATE_SET_FREEZE: u8 = 0x01;
+pub const USERSTATE_SET_CURSOR: u8 = 0x02;
+pub const USERSTATE_SET_IFACE: u8 = 0x04;
+pub const USERSTATE_FREEZE_ON: u8 = 0x08;
+pub const USERSTATE_CURSOR_ON: u8 = 0x10;
+pub const USERSTATE_IFACE_SENTENCE: u8 = 0x20;
+pub const USERSTATE_IFACE_INVENTORY: u8 = 0x40;
+pub const USERSTATE_IFACE_VERBS: u8 = 0x80;
+pub const USERSTATE_IFACE_ALL: u8 =
+    USERSTATE_IFACE_SENTENCE | USERSTATE_IFACE_INVENTORY | USERSTATE_IFACE_VERBS;
+
+/// _numNewNames: huecos de nombres nuevos de objeto.
+pub const NUM_NEW_NAMES: usize = 50;
+/// Numero de huecos de guardado (o4_saveLoadGame devuelve 100).
+pub const NUM_SAVE_SLOTS: usize = 100;
+
+pub struct Engine {
+    pub game: Game,
+    pub vars: Vars,
+    pub vm: ScriptVm,
+    pub objs: Objects,
+    /// Bloque de recurso de la sala actual (con su palabra de longitud).
+    pub room_blk: Vec<u8>,
+    pub room: usize,
+    pub room_w: usize,
+    pub room_h: usize,
+    /// Fondo de la sala: indices de paleta por columnas.
+    pub background: Vec<u8>,
+    pub camera_x: usize,
+    /// Codigo de los objetos del inventario (rtInventory).
+    pub inventory_code: Vec<Vec<u8>>,
+    pub actors: Vec<Actor>,
+    pub verbs: Vec<VerbSlot>,
+    pub sentence: Vec<SentenceTab>,
+    pub sentence_num: usize,
+    pub user_state: u8,
+    pub user_put: bool,
+    pub full_redraw: bool,
+    pub fb: Framebuffer,
+    pub frame: u32,
+
+    // --- estado añadido para el interprete de guiones -------------------
+    pub rng: crate::support::Rng,
+    /// _resourceMapper de o5_pseudoRoom.
+    pub resource_mapper: [u8; 128],
+    /// _roomPalette de o2_roomOps (SO_ROOM_COLOR).
+    pub room_palette: [u8; 16],
+    /// _flashlight de o2_lights.
+    pub flashlight: (u8, u8),
+    /// Centro de la camara en pixeles y destino.
+    pub camera_center: i32,
+    pub camera_dest: i32,
+    pub camera_mode: u8,
+    /// Actor al que sigue la camara (-1 = ninguno).
+    pub camera_follow: i32,
+    /// _talkingActor / _haveMsg.
+    pub talking_actor: i32,
+    pub have_msg: u8,
+    /// _string[0].color y _charsetColor.
+    pub string_color: u8,
+    pub charset_color: u8,
+    /// _actorToPrintStrFor.
+    pub actor_to_print_str_for: i32,
+    /// rtActorName por numero de actor.
+    pub actor_names: Vec<Vec<u8>>,
+    /// _newNames y los recursos rtObjectName asociados.
+    pub new_names: Vec<i32>,
+    pub object_name_res: Vec<Vec<u8>>,
+    /// Sonidos en curso (ids).
+    pub sounds_running: Vec<i32>,
+    /// Huecos de guardado en memoria.
+    pub save_slots: Vec<Option<Vec<u8>>>,
+    /// Texto del mensaje en curso y caracteres ya revelados.
+    pub talk_text: Vec<u8>,
+    pub talk_pos: usize,
+    pub talk_timer: u32,
+    /// _sentenceBuf ya compuesto.
+    pub sentence_buf: Vec<u8>,
+    pub verb_dirty: bool,
+    pub inventory_dirty: bool,
+    pub text_dirty: bool,
+    pub ego_positioned: bool,
+    /// Hay que repintar los objetos de la sala.
+    pub objects_dirty: bool,
+    /// Flags de caja fijadas por o3_setBoxFlags (indice = numero de caja).
+    pub box_flags: Vec<u8>,
+    pub boxes_dirty: bool,
+    /// Bytes de la lista de recursos que la sala precarga.
+    pub room_preload: Vec<u8>,
+    /// Trazado de opcodes (depuracion): registros de 9 bytes
+    /// [guion i32][opcode u8][pos u32].
+    pub trace: Vec<u8>,
+    pub trace_on: bool,
+}
+
+impl Engine {
+    pub fn new() -> Self {
+        Engine {
+            game: Game::new(),
+            vars: Vars::new(),
+            vm: ScriptVm::default(),
+            objs: Objects::new(&[]),
+            room_blk: Vec::new(),
+            room: 0,
+            room_w: 0,
+            room_h: 0,
+            background: Vec::new(),
+            camera_x: 0,
+            inventory_code: vec![Vec::new(); object::NUM_INVENTORY],
+            actors: (0..NUM_ACTORS).map(|i| Actor::new(i as i32)).collect(),
+            verbs: vec![VerbSlot::default(); NUM_VERBS],
+            sentence: vec![SentenceTab::default(); NUM_SENTENCE],
+            sentence_num: 0,
+            user_state: 0,
+            user_put: true,
+            full_redraw: true,
+            fb: Framebuffer::new(),
+            frame: 0,
+            rng: crate::support::Rng::new(),
+            resource_mapper: [0; 128],
+            room_palette: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15],
+            flashlight: (0, 0),
+            camera_center: SCREEN_W as i32 / 2,
+            camera_dest: SCREEN_W as i32 / 2,
+            camera_mode: crate::support::CAMERA_NORMAL,
+            camera_follow: -1,
+            talking_actor: 0xFF,
+            have_msg: 0,
+            string_color: 15,
+            charset_color: 15,
+            actor_to_print_str_for: 0xFF,
+            actor_names: vec![Vec::new(); NUM_ACTORS],
+            new_names: vec![0; NUM_NEW_NAMES],
+            object_name_res: vec![Vec::new(); NUM_NEW_NAMES],
+            sounds_running: Vec::new(),
+            save_slots: vec![None; NUM_SAVE_SLOTS],
+            talk_text: Vec::new(),
+            talk_pos: 0,
+            talk_timer: 0,
+            sentence_buf: Vec::new(),
+            verb_dirty: true,
+            inventory_dirty: true,
+            text_dirty: true,
+            ego_positioned: false,
+            objects_dirty: true,
+            box_flags: Vec::new(),
+            boxes_dirty: true,
+            room_preload: Vec::new(),
+            trace: Vec::new(),
+            trace_on: false,
+        }
+    }
+
+    /// Parsea el indice y prepara las tablas globales.
+    pub fn init(&mut self) -> bool {
+        if self.game.build().is_err() {
+            return false;
+        }
+        let Some(index) = self.game.index.as_ref() else {
+            return false;
+        };
+        self.objs = Objects::new(&index.object_flags);
+        true
+    }
+
+    /// Carga una sala: bloque, fondo, objetos y cajas.
+    pub fn start_room(&mut self, room: usize) -> bool {
+        let Some(blk) = self.game.indexed(0, room) else {
+            return false;
+        };
+        self.room_blk = blk.to_vec();
+        let Some(header) = room::parse_header(&self.room_blk) else {
+            return false;
+        };
+        self.background = room::decode_background(&self.room_blk, &header);
+        self.room = room;
+        self.room_w = header.width as usize;
+        self.room_h = header.height as usize;
+        self.camera_x = 0;
+        self.objs.reset_room_objects(&self.room_blk);
+        self.vars.write(vars::VAR_ROOM_RESOURCE, room as i32);
+        // Lista de ids de sonidos y guiones que la sala precarga.
+        let num_objects = self.room_blk.get(20).copied().unwrap_or(0) as usize;
+        let start = 28 + num_objects * 4;
+        self.room_preload = self.room_blk.get(start..).unwrap_or(&[]).to_vec();
+        self.box_flags.clear();
+        self.boxes_dirty = true;
+        self.objects_dirty = true;
+        self.full_redraw = true;
+        true
+    }
+
+    // --- acceso a los OBCD -----------------------------------------------
+
+    /// Bytes del OBCD de un objeto, desde la posicion de su palabra de
+    /// longitud (igual que ScummEngine::getOBCDFromObject).
+    pub fn obcd_bytes(&self, base: ObcdBase, off: usize) -> &[u8] {
+        match base {
+            ObcdBase::Room => self.room_blk.get(off..).unwrap_or(&[]),
+            ObcdBase::Inventory(idx) => self
+                .inventory_code
+                .get(idx)
+                .map(|v| v.get(off..).unwrap_or(&[]))
+                .unwrap_or(&[]),
+        }
+    }
+
+    /// ScummEngine::getOBCDOffs: desplazamiento del OBCD dentro de su bloque.
+    pub fn get_obcd_offs(&self, obj: i32) -> Option<usize> {
+        self.objs.obcd(obj).map(|(_, off)| off)
+    }
+
+    /// ScummEngine::getOBCDFromObject: bloque y desplazamiento.
+    pub fn get_obcd_from_object(&self, obj: i32) -> Option<(ObcdBase, usize)> {
+        self.objs.obcd(obj)
+    }
+
+    /// ScummEngine::whereIsObject.
+    pub fn where_is_object(&self, obj: i32) -> Option<Where> {
+        self.objs.where_is_object(obj)
+    }
+
+    /// ScummEngine::getVerbEntrypoint (v2): la tabla de verbos esta en +19
+    /// (15 + _resourceHeaderSize) y cada entrada es [verbo, desplazamiento].
+    pub fn get_verb_entrypoint(&self, obj: i32, entry: i32) -> Option<usize> {
+        let (base, off) = self.objs.obcd(obj)?;
+        let blk = self.obcd_bytes(base, off);
+        let mut p = 19usize;
+        loop {
+            let verb = *blk.get(p)?;
+            if verb == 0 {
+                return None;
+            }
+            if verb as i32 == entry || verb == 0xFF {
+                return Some(*blk.get(p + 1)? as usize);
+            }
+            p += 2;
+        }
+    }
+
+    /// Byte de clase del objeto (o2_ifClassOfIs).
+    pub fn get_object_class(&self, obj: i32) -> Option<u8> {
+        let (base, off) = self.objs.obcd(obj)?;
+        self.obcd_bytes(base, off).get(6).copied()
+    }
+
+    /// Preposicion del objeto (o2_getObjPreposition / o2_setObjPreposition).
+    pub fn get_object_preposition(&self, obj: i32) -> Option<u8> {
+        let (base, off) = self.objs.obcd(obj)?;
+        self.obcd_bytes(base, off).get(12).map(|b| b >> 5)
+    }
+
+    pub fn set_object_preposition(&mut self, obj: i32, prep: u8) {
+        let Some((base, off)) = self.objs.obcd(obj) else {
+            return;
+        };
+        let blk = match base {
+            ObcdBase::Room => &mut self.room_blk,
+            ObcdBase::Inventory(idx) => match self.inventory_code.get_mut(idx) {
+                Some(v) => v,
+                None => return,
+            },
+        };
+        if let Some(b) = blk.get_mut(off + 12) {
+            *b = (*b & 0x1F) | (prep << 5);
+        }
+    }
+
+    /// ScummEngine::addObjectToInventory (GF_OLD_BUNDLE): copia el recurso
+    /// OBCD entero, incluida su palabra de longitud.
+    pub fn add_object_to_inventory(&mut self, obj: i32) -> bool {
+        let Some((base, off)) = self.objs.obcd(obj) else {
+            return false;
+        };
+        if base != ObcdBase::Room {
+            return false;
+        }
+        let Some(&len) = self.room_blk.get(off) else {
+            return false;
+        };
+        let len = u16::from_le_bytes([len, *self.room_blk.get(off + 1).unwrap_or(&0)]) as usize;
+        if len == 0 || off + len > self.room_blk.len() {
+            return false;
+        }
+        let Some(slot) = self.objs.get_inventory_slot() else {
+            return false;
+        };
+        self.objs.inventory[slot] = obj;
+        self.inventory_code[slot] = self.room_blk[off..off + len].to_vec();
+        true
+    }
+
+    // --- bucle de frame ---------------------------------------------------
+
+    /// Avanza un frame: retardos, guiones y actores.
+    pub fn tick(&mut self) {
+        self.frame = self.frame.wrapping_add(1);
+        self.decrease_script_delay(1);
+        self.run_all_scripts();
+        self.objs.update_object_states();
+        self.update_actors();
+        self.update_camera();
+        self.update_talk();
+    }
+
+    pub fn render(&mut self) {
+        self.fb.clear(0);
+        if self.room_h == 0 {
+            return;
+        }
+        for y in 0..self.room_h.min(SCREEN_H) {
+            for x in 0..SCREEN_W {
+                let sx = x + self.camera_x;
+                if sx >= self.room_w {
+                    continue;
+                }
+                let c = self.background[sx * self.room_h + y];
+                self.fb.put(x, y, c);
+            }
+        }
+    }
+}
+
+impl Default for Engine {
+    fn default() -> Self {
+        Engine::new()
+    }
+}

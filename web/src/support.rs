@@ -69,7 +69,8 @@ pub const BOOTSCRIPT: usize = 1;
 pub const ROOM_ENTRY_SCRIPT: usize = 5;
 
 /// Preposiciones en ingles (drawPreposition).
-pub const PREPOSITIONS: [&str; 5] = [" ", " in", " with", " on", " to"];
+/// drawPreposition de ScummVM, fila de ES_ESP (la version de estos datos).
+pub const PREPOSITIONS: [&str; 5] = [" ", " en", " con", " en", " a"];
 
 impl Engine {
     // --- actores ---------------------------------------------------------
@@ -784,7 +785,8 @@ impl Engine {
     /// ScummEngine::getVerbSlot.
     pub fn get_verb_slot(&self, id: i32, mode: u8) -> usize {
         for i in 1..NUM_VERBS {
-            if self.verbs[i].verbid == id && self.verbs[i].curmode == mode {
+            // ScummVM compara `saveid`, no `curmode`.
+            if self.verbs[i].verbid == id && self.verbs[i].saveid == mode {
                 return i;
             }
         }
@@ -980,7 +982,7 @@ impl Engine {
             return;
         }
         let verb = self.vars.read(vars::VAR_SENTENCE_VERB);
-        let slot = self.get_verb_slot(verb, 1);
+        let slot = self.get_verb_slot(verb, 0);
         if slot == 0 {
             return;
         }

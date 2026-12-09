@@ -970,6 +970,7 @@ impl Engine {
                 v.hicolor = VERB_HICOLOR;
                 v.dimcolor = VERB_DIMCOLOR;
                 v.curmode = 1;
+                v.saveid = 0;
                 v.key = 0;
                 v.center = false;
                 v.prep = prep;

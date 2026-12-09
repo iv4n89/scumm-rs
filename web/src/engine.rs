@@ -87,6 +87,8 @@ pub struct VerbSlot {
     pub bottom: i32,
     pub orig_left: i32,
     pub key: u8,
+    /// ScummVM `saveid`: 0 = verbo activo (v2 nunca guarda verbos).
+    pub saveid: u8,
     pub prep: u8,
     pub center: bool,
     pub name: Vec<u8>,

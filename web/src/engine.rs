@@ -181,10 +181,31 @@ pub struct Engine {
     pub sounds_running: Vec<i32>,
     /// Huecos de guardado en memoria.
     pub save_slots: Vec<Option<Vec<u8>>>,
-    /// Texto del mensaje en curso y caracteres ya revelados.
-    pub talk_text: Vec<u8>,
-    pub talk_pos: usize,
-    pub talk_timer: u32,
+    // --- texto (text.rs) ---------------------------------------------------
+    /// _charsetBuffer / _charsetBufPos.
+    pub charset_buffer: Vec<u8>,
+    pub charset_buf_pos: usize,
+    pub keep_text: bool,
+    pub msg_count: i32,
+    /// _talkDelay en ticks de 1/60 s.
+    pub talk_delay: i32,
+    pub next_left: i32,
+    pub next_top: i32,
+    pub default_text_speed: i32,
+    pub use_talk_anims: bool,
+    /// Capa con el texto impreso y si tiene algo (_charset->_hasMask).
+    pub text: crate::text::TextLayer,
+    pub text_has_mask: bool,
+    // --- entrada (input.rs) -----------------------------------------------
+    pub mouse_x: i32,
+    pub mouse_y: i32,
+    /// Evento recibido de JS y aun no procesado.
+    pub pending_input: u16,
+    /// _mouseAndKeyboardStat de la vuelta actual.
+    pub mouse_and_keyboard_stat: u16,
+    /// _cursor.state.
+    pub cursor_state: i32,
+    pub inventory_offset: i32,
     /// Ticks de 1/60 s acumulados desde la ultima vuelta del bucle.
     pub loop_wait: u32,
     /// _sentenceBuf ya compuesto.
@@ -195,6 +216,8 @@ pub struct Engine {
     pub ego_positioned: bool,
     /// Hay que repintar los objetos de la sala.
     pub objects_dirty: bool,
+    /// Imagen decodificada de cada objeto local (mismo indice que objs.local).
+    pub obj_images: Vec<Option<objimage::ObjectImage>>,
     /// Flags de caja fijadas por o3_setBoxFlags (indice = numero de caja).
     pub box_flags: Vec<u8>,
     pub boxes_dirty: bool,
@@ -247,9 +270,23 @@ impl Engine {
             object_name_res: vec![Vec::new(); NUM_NEW_NAMES],
             sounds_running: Vec::new(),
             save_slots: vec![None; NUM_SAVE_SLOTS],
-            talk_text: Vec::new(),
-            talk_pos: 0,
-            talk_timer: 0,
+            charset_buffer: Vec::new(),
+            charset_buf_pos: 0,
+            keep_text: false,
+            msg_count: 0,
+            talk_delay: 0,
+            next_left: 0,
+            next_top: 0,
+            default_text_speed: crate::text::DEFAULT_TEXT_SPEED,
+            use_talk_anims: false,
+            text: crate::text::TextLayer::default(),
+            text_has_mask: false,
+            mouse_x: 0,
+            mouse_y: 0,
+            pending_input: 0,
+            mouse_and_keyboard_stat: 0,
+            cursor_state: 0,
+            inventory_offset: 0,
             loop_wait: 0,
             sentence_buf: Vec::new(),
             verb_dirty: true,
@@ -257,6 +294,7 @@ impl Engine {
             text_dirty: true,
             ego_positioned: false,
             objects_dirty: true,
+            obj_images: Vec::new(),
             box_flags: Vec::new(),
             boxes_dirty: true,
             room_preload: Vec::new(),
@@ -291,6 +329,22 @@ impl Engine {
         self.room_w = header.width as usize;
         self.room_h = header.height as usize;
         self.objs.reset_room_objects(&self.room_blk);
+        self.obj_images = self
+            .objs
+            .local
+            .iter()
+            .map(|od| {
+                if od.obj_nr == 0 || od.obim_offset == 0 {
+                    return None;
+                }
+                objimage::ObjectImage::parse_sized(
+                    &self.room_blk,
+                    od.obim_offset as usize,
+                    od.width,
+                    od.height,
+                )
+            })
+            .collect();
         self.vars.write(vars::VAR_ROOM_RESOURCE, room as i32);
         // Lista de ids de sonidos y guiones que la sala precarga.
         let num_objects = self.room_blk.get(20).copied().unwrap_or(0) as usize;
@@ -333,12 +387,13 @@ impl Engine {
         self.objs.where_is_object(obj)
     }
 
-    /// ScummEngine::getVerbEntrypoint (v2): la tabla de verbos esta en +19
-    /// (15 + _resourceHeaderSize) y cada entrada es [verbo, desplazamiento].
+    /// ScummEngine::getVerbEntrypoint (v2): la tabla de verbos esta en
+    /// OBCD + 15 (GF_SMALL_HEADER: no se suma _resourceHeaderSize) y cada
+    /// entrada es [verbo, desplazamiento]; 0xFF es la entrada por defecto.
     pub fn get_verb_entrypoint(&self, obj: i32, entry: i32) -> Option<usize> {
         let (base, off) = self.objs.obcd(obj)?;
         let blk = self.obcd_bytes(base, off);
-        let mut p = 19usize;
+        let mut p = 15usize;
         loop {
             let verb = *blk.get(p)?;
             if verb == 0 {
@@ -424,12 +479,26 @@ impl Engine {
 
     /// Una vuelta del bucle principal (ScummEngine::scummLoop, ruta v2).
     pub fn scumm_loop(&mut self, delta: i32) {
-        self.decrease_script_delay(delta.min(15));
+        let delta = delta.min(15);
+        self.decrease_script_delay(delta);
+        self.talk_delay = (self.talk_delay - delta).max(0);
+        let old_ego = self.vars.read(vars::VAR_EGO);
+
+        self.display_dialog();
+        self.process_input();
+        self.update_scumm_vars();
         self.run_all_scripts();
-        self.objs.update_object_states();
-        self.update_actors();
-        self.update_camera();
-        self.update_talk(delta as u32);
+        self.check_exec_verbs();
+        self.check_and_run_sentence_script();
+
+        if self.room != 0 {
+            self.update_actors();
+            self.update_camera();
+            self.objs.update_object_states();
+            let ego_changed = old_ego != self.vars.read(vars::VAR_EGO);
+            self.handle_mouse_over(ego_changed);
+        }
+        self.full_redraw = false;
     }
 
     pub fn render(&mut self) {

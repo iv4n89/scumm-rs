@@ -1186,9 +1186,8 @@ impl Engine {
 
     fn o2_begin_override(&mut self) {
         self.vm.cutscene_ptr[0] = self.vm.pos as u32;
-        if self.vm.current != NO_SCRIPT {
-            self.vm.cutscene_script[0] = self.vm.slots[self.vm.current].number as u8;
-        }
+        // ScummVM guarda la RANURA (_currentScript), no el numero de guion.
+        self.vm.cutscene_script[0] = self.vm.current as u8;
         // Se salta la instruccion de salto que sigue al override.
         let _ = self.fetch_byte();
         let _ = self.fetch_word();

@@ -19,6 +19,7 @@ pub mod room;
 pub mod save;
 pub mod script;
 pub mod support;
+pub mod text;
 pub mod vars;
 
 use std::cell::RefCell;
@@ -219,6 +220,12 @@ pub extern "C" fn mm_mouse_down(x: i32, y: i32, button: u32) {
 #[no_mangle]
 pub extern "C" fn mm_mouse_up(x: i32, y: i32, button: u32) {
     ENGINE.with(|e| e.borrow_mut().mouse_up(x, y, button));
+}
+
+/// Tecla pulsada: codigo ASCII (27 = ESC) o codigo SCUMM < 0x200.
+#[no_mangle]
+pub extern "C" fn mm_key(code: u32) {
+    ENGINE.with(|e| e.borrow_mut().key_down(code as u16));
 }
 
 // --- guardar / cargar --------------------------------------------------

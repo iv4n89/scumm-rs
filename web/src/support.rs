@@ -504,13 +504,13 @@ impl Engine {
                 return self.object_name_res[i].clone();
             }
         }
-        // Nombre por defecto: OBCD + desplazamiento de nombre (byte +16 en
-        // GF_OLD_BUNDLE).
+        // Nombre por defecto: OBCD + desplazamiento guardado en el byte +14
+        // (getObjOrActorName, version <= 2).
         let Some((base, off)) = self.objs.obcd(obj) else {
             return Vec::new();
         };
         let blk = self.obcd_bytes(base, off);
-        let Some(&name_off) = blk.get(16) else {
+        let Some(&name_off) = blk.get(14) else {
             return Vec::new();
         };
         let start = name_off as usize;
@@ -774,8 +774,10 @@ impl Engine {
         if state & USERSTATE_SET_CURSOR != 0 {
             if state & USERSTATE_CURSOR_ON != 0 {
                 self.user_put = true;
+                self.cursor_state = 1;
             } else {
                 self.user_put = false;
+                self.cursor_state = 0;
             }
         }
         self.redraw_verbs();
@@ -848,35 +850,6 @@ impl Engine {
         self.actor_talk(buffer);
     }
 
-    /// ScummEngine::actorTalk.
-    pub fn actor_talk(&mut self, msg: Vec<u8>) {
-        let text = self.convert_message_to_string(&msg);
-        if self.actor_to_print_str_for == 0xFF {
-            self.stop_talk();
-            self.talking_actor = 0xFF;
-        } else {
-            let act = self.actor_to_print_str_for;
-            if !self.actor_in_current_room(act) {
-                return;
-            }
-            self.stop_talk();
-            self.talking_actor = act;
-        }
-        self.charset_color = if self.talking_actor > 0x7F {
-            self.string_color
-        } else {
-            self.actors[self.talking_actor as usize].talk_color
-        };
-        self.talk_text = text;
-        self.talk_pos = 0;
-        self.talk_timer = 0;
-        self.have_msg = 0xFF;
-        self.vars.write(vars::VAR_HAVE_MSG, 0xFF);
-        self.vars.write(vars::VAR_CHARCOUNT, 0);
-        self.vars.write(vars::VAR_TALK_ACTOR, self.talking_actor);
-        self.text_dirty = true;
-    }
-
     /// ScummEngine::convertMessageToString (version < 7).
     pub fn convert_message_to_string(&self, msg: &[u8]) -> Vec<u8> {
         let mut out = Vec::with_capacity(msg.len());
@@ -938,42 +911,6 @@ impl Engine {
 
     fn string_resource(&self, _id: i32) -> Vec<u8> {
         Vec::new()
-    }
-
-    /// ScummEngine::stopTalk.
-    pub fn stop_talk(&mut self) {
-        if self.have_msg == 0 {
-            return;
-        }
-        self.have_msg = 0;
-        self.talk_text.clear();
-        self.talk_pos = 0;
-        self.talking_actor = 0xFF;
-        self.vars.write(vars::VAR_HAVE_MSG, 0);
-        self.text_dirty = true;
-    }
-
-    /// Avanza la revelacion de caracteres del mensaje (CharsetRenderer).
-    pub fn update_talk(&mut self, delta: u32) {
-        if self.have_msg == 0 || self.talk_text.is_empty() {
-            return;
-        }
-        // Provisional: un paso cada 2 ticks de 1/60 s, independiente del
-        // ritmo del bucle. Se sustituira por _talkDelay al rehacer el texto.
-        self.talk_timer += delta;
-        while self.talk_timer >= 2 && self.have_msg != 0 {
-            self.talk_timer -= 2;
-            if self.talk_pos < self.talk_text.len() {
-                self.talk_pos += 1;
-                let n = self.vars.read(vars::VAR_CHARCOUNT) + 1;
-                self.vars.write(vars::VAR_CHARCOUNT, n);
-                self.text_dirty = true;
-            } else if self.talk_pos >= self.talk_text.len() + 30 {
-                self.stop_talk();
-            } else {
-                self.talk_pos += 1;
-            }
-        }
     }
 
     /// ScummEngine_v2::drawSentence.

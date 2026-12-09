@@ -200,6 +200,20 @@ impl Engine {
 
     pub fn set_result(&mut self, value: i32) {
         let var = self.vm.result_var;
+        let mut value = value;
+        // Mejora de ScummVM (kEnhRestoredContent, ScummEngine_v2::writeVar):
+        // el manual dice que un clic en la linea de frase la ejecuta, pero el
+        // guion 4 de MM no pone a 1 la variable 34 en ese caso. Se fuerza en
+        // el unico punto donde el guion la pone a 0.
+        if var == 34
+            && value == 0
+            && self.vm.current != NO_SCRIPT
+            && self.vm.slots[self.vm.current].number == 4
+            && self.vm.slots[self.vm.current].where_ == Where::Global
+            && self.vars.read(crate::vars::VAR_CLICK_AREA) == 5
+        {
+            value = 1;
+        }
         self.vars.write(var, value);
     }
 

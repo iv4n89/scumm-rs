@@ -144,6 +144,8 @@ pub struct Engine {
     pub full_redraw: bool,
     pub fb: Framebuffer,
     pub frame: u32,
+    /// Maquina del tiempo (no se guarda en las partidas).
+    pub rewind: crate::rewind::Rewind,
 
     // --- estado añadido para el interprete de guiones -------------------
     pub rng: crate::support::Rng,
@@ -252,6 +254,7 @@ impl Engine {
             full_redraw: true,
             fb: Framebuffer::new(),
             frame: 0,
+            rewind: Default::default(),
             rng: crate::support::Rng::new(),
             resource_mapper: [0; 128],
             room_palette: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15],
@@ -486,6 +489,7 @@ impl Engine {
         let delta = self.loop_wait as i32;
         self.loop_wait = 0;
         self.scumm_loop(delta);
+        self.rewind_tick(delta as u32);
     }
 
     /// Una vuelta del bucle principal (ScummEngine::scummLoop, ruta v2).

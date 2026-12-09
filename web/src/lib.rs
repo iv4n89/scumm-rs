@@ -10,6 +10,7 @@
 pub mod actors;
 pub mod audio;
 pub mod engine;
+pub mod rewind;
 pub mod gfx;
 pub mod input;
 pub mod lfl;
@@ -370,4 +371,17 @@ pub extern "C" fn mm_sound_info(id: i32) -> u32 {
 #[no_mangle]
 pub extern "C" fn mm_sounds_running() -> usize {
     ENGINE.with(|e| e.borrow().sounds_running.len())
+}
+
+/// Maquina del tiempo: retrocede a la instantanea anterior. Devuelve los
+/// segundos retrocedidos o -1 si no hay ninguna.
+#[no_mangle]
+pub extern "C" fn mm_rewind() -> i32 {
+    ENGINE.with(|e| e.borrow_mut().rewind().map(|s| s as i32).unwrap_or(-1))
+}
+
+/// Segundos que retrocederia mm_rewind ahora, o -1 si no hay adonde ir.
+#[no_mangle]
+pub extern "C" fn mm_rewind_age() -> i32 {
+    ENGINE.with(|e| e.borrow().rewind.next_age_secs().map(|s| s as i32).unwrap_or(-1))
 }

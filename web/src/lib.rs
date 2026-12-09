@@ -1,0 +1,331 @@
+//! Maniac Mansion V2 (SCUMM v2, DOS) portado a Rust/WASM.
+//!
+//! Derivado del motor de ScummVM (GPL-2.0-or-later); este proyecto mantiene
+//! esa licencia.
+//!
+//! La interfaz con JavaScript es minima y sin wasm-bindgen: el modulo exporta
+//! funciones C, y JS escribe los ficheros .LFL directamente en la memoria
+//! lineal del modulo y lee de vuelta el framebuffer RGBA.
+
+pub mod audio;
+pub mod engine;
+pub mod gfx;
+pub mod input;
+pub mod lfl;
+pub mod object;
+pub mod opcodes;
+pub mod render;
+pub mod room;
+pub mod save;
+pub mod script;
+pub mod support;
+pub mod vars;
+
+use std::cell::RefCell;
+
+use engine::Engine;
+use gfx::{SCREEN_H, SCREEN_W};
+
+thread_local! {
+    static ENGINE: RefCell<Engine> = RefCell::new(Engine::new());
+    /// Buffer temporal donde JS deposita un fichero antes de registrarlo.
+    static PENDING: RefCell<Vec<u8>> = const { RefCell::new(Vec::new()) };
+    /// Ultima cola de eventos de sonido entregada a JS.
+    static SOUND_EVENTS: RefCell<Vec<u8>> = const { RefCell::new(Vec::new()) };
+}
+
+/// Reserva len bytes en la memoria del modulo y devuelve su puntero.
+/// JS debe escribir ahi el fichero y llamar despues a mm_load_lfl.
+#[no_mangle]
+pub extern "C" fn mm_alloc(len: usize) -> *mut u8 {
+    let mut v = vec![0u8; len];
+    let ptr = v.as_mut_ptr();
+    PENDING.with(|p| *p.borrow_mut() = v);
+    ptr
+}
+
+/// Registra el fichero depositado por mm_alloc como num (0 = indice).
+#[no_mangle]
+pub extern "C" fn mm_load_lfl(num: usize) -> i32 {
+    let raw = PENDING.with(|p| std::mem::take(&mut *p.borrow_mut()));
+    if raw.is_empty() {
+        return -1;
+    }
+    ENGINE.with(|e| {
+        e.borrow_mut().game.set_file(num, lfl::decode(&raw));
+    });
+    0
+}
+
+/// Parsea el indice y las cadenas de recursos. Devuelve 0 si todo cuadra.
+#[no_mangle]
+pub extern "C" fn mm_init() -> i32 {
+    ENGINE.with(|e| if e.borrow_mut().init() { 0 } else { -1 })
+}
+
+/// Carga la sala room como sala actual. Devuelve 0 si se pudo.
+#[no_mangle]
+pub extern "C" fn mm_start_room(room: usize) -> i32 {
+    ENGINE.with(|e| if e.borrow_mut().start_room(room) { 0 } else { -1 })
+}
+
+/// Avanza un frame del motor (guiones, actores).
+#[no_mangle]
+pub extern "C" fn mm_tick() {
+    ENGINE.with(|e| e.borrow_mut().tick());
+}
+
+/// Dibuja el frame y devuelve el puntero al framebuffer RGBA (320x200x4).
+#[no_mangle]
+pub extern "C" fn mm_render() -> *const u8 {
+    ENGINE.with(|e| {
+        let mut e = e.borrow_mut();
+        e.render_full();
+        e.fb.rgba.as_ptr()
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn mm_screen_width() -> usize {
+    SCREEN_W
+}
+
+#[no_mangle]
+pub extern "C" fn mm_screen_height() -> usize {
+    SCREEN_H
+}
+
+/// Anchura de la sala actual (para desplazar la camara).
+#[no_mangle]
+pub extern "C" fn mm_room_width() -> usize {
+    ENGINE.with(|e| e.borrow().room_w)
+}
+
+#[no_mangle]
+pub extern "C" fn mm_room_height() -> usize {
+    ENGINE.with(|e| e.borrow().room_h)
+}
+
+/// Longitud del bloque de recurso de una tabla del indice (0 = no existe).
+#[no_mangle]
+pub extern "C" fn mm_resource_len(kind: usize, id: usize) -> usize {
+    ENGINE.with(|e| e.borrow().game.indexed(kind, id).map(|b| b.len()).unwrap_or(0))
+}
+
+/// Activa o desactiva el trazado de opcodes (depuracion).
+#[no_mangle]
+pub extern "C" fn mm_set_trace(on: bool) {
+    ENGINE.with(|e| {
+        let mut e = e.borrow_mut();
+        e.trace_on = on;
+        e.trace.clear();
+    });
+}
+
+/// Puntero al buffer de trazado y numero de bytes.
+#[no_mangle]
+pub extern "C" fn mm_trace_ptr() -> *const u8 {
+    ENGINE.with(|e| e.borrow().trace.as_ptr())
+}
+
+#[no_mangle]
+pub extern "C" fn mm_trace_len() -> usize {
+    ENGINE.with(|e| e.borrow().trace.len())
+}
+
+/// Arranca una partida nueva: reinicia el estado y ejecuta el bootscript.
+#[no_mangle]
+pub extern "C" fn mm_start_game() {
+    ENGINE.with(|e| e.borrow_mut().start_game());
+}
+
+/// Valor de una variable del motor (depuracion).
+#[no_mangle]
+pub extern "C" fn mm_var(i: usize) -> i32 {
+    ENGINE.with(|e| e.borrow().vars.read(i))
+}
+
+/// Sala actual (numero de recurso).
+#[no_mangle]
+pub extern "C" fn mm_current_room() -> usize {
+    ENGINE.with(|e| e.borrow().room)
+}
+
+/// Numero de ranuras de guion vivas.
+#[no_mangle]
+pub extern "C" fn mm_live_scripts() -> usize {
+    ENGINE.with(|e| {
+        e.borrow()
+            .vm
+            .slots
+            .iter()
+            .filter(|s| s.status != crate::script::SS_DEAD)
+            .count()
+    })
+}
+
+/// Posicion X de un actor en unidades gruesas (depuracion).
+#[no_mangle]
+pub extern "C" fn mm_actor_x(id: usize) -> i32 {
+    ENGINE.with(|e| e.borrow().actors.get(id).map(|a| a.x).unwrap_or(0))
+}
+
+/// Posicion Y de un actor en unidades gruesas (depuracion).
+#[no_mangle]
+pub extern "C" fn mm_actor_y(id: usize) -> i32 {
+    ENGINE.with(|e| e.borrow().actors.get(id).map(|a| a.y).unwrap_or(0))
+}
+
+/// Sala en la que esta un actor.
+#[no_mangle]
+pub extern "C" fn mm_actor_room(id: usize) -> i32 {
+    ENGINE.with(|e| e.borrow().actors.get(id).map(|a| a.room).unwrap_or(-1))
+}
+
+/// Mueve la camara horizontal de la sala actual.
+#[no_mangle]
+pub extern "C" fn mm_set_camera_x(x: usize) {
+    ENGINE.with(|e| {
+        let mut e = e.borrow_mut();
+        let max = e.room_w.saturating_sub(SCREEN_W);
+        e.camera_x = x.min(max);
+    });
+}
+
+#[no_mangle]
+pub extern "C" fn mm_camera_x() -> usize {
+    ENGINE.with(|e| e.borrow().camera_x)
+}
+
+// --- entrada de raton / tactil ------------------------------------------
+
+/// Mueve el cursor virtual (coordenadas logicas 320x200).
+#[no_mangle]
+pub extern "C" fn mm_mouse_move(x: i32, y: i32) {
+    ENGINE.with(|e| e.borrow_mut().mouse_move(x, y));
+}
+
+/// Boton pulsado: 1 = izquierdo, 2 = derecho.
+#[no_mangle]
+pub extern "C" fn mm_mouse_down(x: i32, y: i32, button: u32) {
+    ENGINE.with(|e| e.borrow_mut().mouse_down(x, y, button));
+}
+
+/// Boton soltado.
+#[no_mangle]
+pub extern "C" fn mm_mouse_up(x: i32, y: i32, button: u32) {
+    ENGINE.with(|e| e.borrow_mut().mouse_up(x, y, button));
+}
+
+// --- guardar / cargar --------------------------------------------------
+
+/// Guarda el estado actual en el hueco `slot` (0..99). Devuelve 0 si se pudo.
+#[no_mangle]
+pub extern "C" fn mm_save_state(slot: usize) -> i32 {
+    ENGINE.with(|e| if e.borrow_mut().save_state(slot) { 0 } else { -1 })
+}
+
+/// Carga el hueco `slot`. Devuelve 0 si se pudo.
+#[no_mangle]
+pub extern "C" fn mm_load_state(slot: usize) -> i32 {
+    ENGINE.with(|e| if e.borrow_mut().load_state(slot) { 0 } else { -1 })
+}
+
+/// Longitud del blob guardado en el hueco `slot` (0 = vacio).
+#[no_mangle]
+pub extern "C" fn mm_slot_len(slot: usize) -> usize {
+    ENGINE.with(|e| {
+        e.borrow()
+            .save_slots
+            .get(slot)
+            .and_then(|s| s.as_ref())
+            .map(|b| b.len())
+            .unwrap_or(0)
+    })
+}
+
+/// Puntero al blob del hueco `slot` (valido hasta la siguiente escritura
+/// en ese hueco). JS debe copiarlo imediatamente.
+#[no_mangle]
+pub extern "C" fn mm_slot_ptr(slot: usize) -> *const u8 {
+    ENGINE.with(|e| {
+        e.borrow()
+            .save_slots
+            .get(slot)
+            .and_then(|s| s.as_ref())
+            .map(|b| b.as_ptr())
+            .unwrap_or(std::ptr::null())
+    })
+}
+
+/// Registra como hueco `slot` el blob depositado por mm_alloc.
+/// Devuelve 0 si se pudo.
+#[no_mangle]
+pub extern "C" fn mm_slot_set(slot: usize) -> i32 {
+    let blob = PENDING.with(|p| std::mem::take(&mut *p.borrow_mut()));
+    if blob.is_empty() {
+        return -1;
+    }
+    ENGINE.with(|e| {
+        let mut e = e.borrow_mut();
+        if slot >= e.save_slots.len() {
+            return -1;
+        }
+        e.save_slots[slot] = Some(blob);
+        0
+    })
+}
+
+// --- sonido --------------------------------------------------------------
+
+/// Cola de eventos de sonido pendientes (se vacia al leerla).
+/// Formato de cada registro: [tipo u8][id u16 LE].
+/// tipo 1 = empezar, 2 = parar, 3 = parar todos.
+#[no_mangle]
+pub extern "C" fn mm_sound_events() -> *const u8 {
+    ENGINE.with(|e| {
+        let mut e = e.borrow_mut();
+        let ev = e.audio_poll();
+        SOUND_EVENTS.with(|s| {
+            let mut s = s.borrow_mut();
+            *s = ev;
+            s.as_ptr()
+        })
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn mm_sound_events_len() -> usize {
+    SOUND_EVENTS.with(|s| s.borrow().len())
+}
+
+/// Renderiza el sonido `id` a PCM mono i16 a `rate` Hz. Devuelve el numero
+/// de muestras (0 si el recurso no existe o no es valido).
+#[no_mangle]
+pub extern "C" fn mm_render_sound(id: i32, rate: u32) -> usize {
+    ENGINE.with(|e| e.borrow_mut().audio_render(id, rate))
+}
+
+/// Puntero al ultimo PCM renderizado (i16 LE mono).
+#[no_mangle]
+pub extern "C" fn mm_sound_pcm_ptr() -> *const i16 {
+    ENGINE.with(|e| e.borrow().audio_pcm_ptr())
+}
+
+#[no_mangle]
+pub extern "C" fn mm_sound_pcm_len() -> usize {
+    ENGINE.with(|e| e.borrow().audio_pcm_len())
+}
+
+/// Informacion del sonido `id`: bit 0 = es musica, bit 1 = se repite en bucle,
+/// bit 2 = el recurso existe y se puede renderizar.
+#[no_mangle]
+pub extern "C" fn mm_sound_info(id: i32) -> u32 {
+    ENGINE.with(|e| e.borrow_mut().audio_info(id))
+}
+
+/// Numero de sonidos que el motor cree en curso.
+#[no_mangle]
+pub extern "C" fn mm_sounds_running() -> usize {
+    ENGINE.with(|e| e.borrow().sounds_running.len())
+}

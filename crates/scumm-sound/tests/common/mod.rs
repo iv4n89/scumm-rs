@@ -8,7 +8,12 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 /// Datos del juego ya decodificados (sin XOR).
-pub const DATA_DIR: &str = "/home/ibetanzos/Projects/maniac/decomp/lfl/decoded";
+/// Directorio de los .LFL decodificados (SCUMM_LFL_DIR, ver tools/lfl_decode.py).
+pub fn data_dir() -> PathBuf {
+    std::env::var("SCUMM_LFL_DIR")
+        .map(PathBuf::from)
+        .expect("define SCUMM_LFL_DIR con los .LFL decodificados (tools/lfl_decode.py)")
+}
 
 /// Directorio de salida de los WAV, dentro del propio crate.
 pub fn out_dir() -> PathBuf {
@@ -16,7 +21,7 @@ pub fn out_dir() -> PathBuf {
 }
 
 pub fn lfl_path(n: u8) -> PathBuf {
-    Path::new(DATA_DIR).join(format!("{n:02}.LFL"))
+    data_dir().join(format!("{n:02}.LFL"))
 }
 
 pub fn read_lfl(n: u8) -> Vec<u8> {

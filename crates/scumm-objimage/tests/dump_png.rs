@@ -4,15 +4,13 @@
 //! que en ports/charset/tests/dump_png.rs.
 //!
 //! Los ficheros .LFL ya decodificados (XOR 0xFF quitado) se leen de
-//! MANIAC_LFL_DIR, o por defecto de
-//! /home/ibetanzos/Projects/maniac/decomp/lfl/decoded.
+//! SCUMM_LFL_DIR (ver tools/lfl_decode.py).
 
 use std::fs;
 use std::path::{Path, PathBuf};
 
 use scumm_objimage::{object_has_image, object_image, parse_room_objects, Surface, TRANSPARENT};
 
-const DEFAULT_DIR: &str = "/home/ibetanzos/Projects/maniac/decomp/lfl/decoded";
 
 /// Paleta EGA de 16 colores (la misma que web/src/gfx.rs).
 const EGA: [(u8, u8, u8); 16] = [
@@ -35,7 +33,7 @@ const EGA: [(u8, u8, u8); 16] = [
 ];
 
 fn data_dir() -> Option<PathBuf> {
-    let dir = std::env::var("MANIAC_LFL_DIR").unwrap_or_else(|_| DEFAULT_DIR.to_string());
+    let dir = std::env::var("SCUMM_LFL_DIR").unwrap_or_default();
     let p = PathBuf::from(dir);
     if p.join("00.LFL").is_file() {
         Some(p)

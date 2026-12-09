@@ -11,3 +11,20 @@ path = "src/lib.rs"
 
 [dependencies]
 # Sin dependencias externas a proposito.
+
+[features]
+# Tests contra los datos reales del juego: cargo test --features datos,
+# con SCUMM_LFL_DIR apuntando a los .LFL decodificados (tools/lfl_decode.py).
+datos = []
+
+[[test]]
+name = "dump_sounds"
+required-features = ["datos"]
+
+[[test]]
+name = "real_sounds"
+required-features = ["datos"]
+
+[[test]]
+name = "wav_render"
+required-features = ["datos"]

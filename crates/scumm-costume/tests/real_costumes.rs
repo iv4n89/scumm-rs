@@ -1,8 +1,7 @@
 //! Tests contra los disfraces reales de Maniac Mansion V2.
 //!
 //! Los ficheros .LFL ya decodificados (XOR 0xFF quitado) se leen de
-//! MANIAC_LFL_DIR, o por defecto de
-//! /home/ibetanzos/Projects/maniac/decomp/lfl/decoded.
+//! SCUMM_LFL_DIR (ver tools/lfl_decode.py).
 //!
 //! Si el directorio no existe los tests se saltan con un aviso en lugar de
 //! fallar, para que el crate siga siendo comprobable sin el juego.
@@ -14,7 +13,6 @@ use scumm_costume::{
     default_actor_palette, ActorCostume, Costume, LimbState, Surface, TRANSPARENT,
 };
 
-const DEFAULT_DIR: &str = "/home/ibetanzos/Projects/maniac/decomp/lfl/decoded";
 
 /// Paleta EGA de 16 colores (la misma que web/src/gfx.rs).
 const EGA: [(u8, u8, u8); 16] = [
@@ -37,7 +35,7 @@ const EGA: [(u8, u8, u8); 16] = [
 ];
 
 fn data_dir() -> Option<PathBuf> {
-    let dir = std::env::var("MANIAC_LFL_DIR").unwrap_or_else(|_| DEFAULT_DIR.to_string());
+    let dir = std::env::var("SCUMM_LFL_DIR").unwrap_or_default();
     let p = PathBuf::from(dir);
     if p.join("00.LFL").is_file() {
         Some(p)

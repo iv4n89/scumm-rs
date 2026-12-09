@@ -9,11 +9,11 @@ use std::fs;
 use std::path::PathBuf;
 
 /// Directorio de los LFL decodificados (sin XOR). Se puede cambiar con la
-/// variable de entorno MANIAC_LFL_DIR.
+/// variable de entorno SCUMM_LFL_DIR.
 pub fn lfl_dir() -> PathBuf {
-    match std::env::var("MANIAC_LFL_DIR") {
+    match std::env::var("SCUMM_LFL_DIR") {
         Ok(dir) => PathBuf::from(dir),
-        Err(_) => PathBuf::from("/home/ibetanzos/Projects/maniac/decomp/lfl/decoded"),
+        Err(_) => panic!("define SCUMM_LFL_DIR con los .LFL decodificados (tools/lfl_decode.py)"),
     }
 }
 

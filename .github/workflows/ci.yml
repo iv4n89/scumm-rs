@@ -1,0 +1,23 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Rust con objetivo wasm32
+        run: rustup target add wasm32-unknown-unknown
+      - uses: Swatinem/rust-cache@v2
+      # Los tests contra datos reales (feature "datos") necesitan el juego y
+      # no se pasan aqui.
+      - name: Tests
+        run: cargo test --workspace
+      - name: Compilar para wasm32
+        run: cargo build --workspace --release --target wasm32-unknown-unknown
+      - name: Plantilla web
+        run: node --check crates/scumm-v2/web/main.js && node --check crates/scumm-v2/web/crt.js

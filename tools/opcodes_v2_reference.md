@@ -1,6 +1,6 @@
 # Referencia de opcodes SCUMM v2 (Maniac Mansion V2, DOS/EGA)
 
-Rutas (todas bajo `/home/ibetanzos/Projects/maniac/tools/scummvm-ref/engines/scumm/`):
+Ficheros de ScummVM consultados (bajo `engines/scumm/`):
 `script_v2.cpp`, `script_v5.cpp`, `script_v3.cpp`, `script_v4.cpp`, `script.cpp`, `resource.cpp`, `resource_v2.cpp`, `resource_v4.cpp`, `resource.h`, `object.h`, `object.cpp`, `script.h`, `scumm.h`, `scumm.cpp`, `vars.cpp`, `string.cpp`, `actor.cpp`, `util.cpp`, `util.h`, `actor.h`.
 
 ## 0. Primitivas de lectura en v2 (confirmado)

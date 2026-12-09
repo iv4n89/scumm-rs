@@ -105,10 +105,11 @@ impl Engine {
 
     /// Actor::runActorTalkScript: en v2 arranca la animacion de hablar o de
     /// dejar de hablar. Pendiente de la integracion de disfraces.
-    fn run_actor_talk_script(&mut self, _act: i32, start: bool) {
+    fn run_actor_talk_script(&mut self, act: i32, start: bool) {
         if start {
             self.use_talk_anims = true;
         }
+        self.actor_talk_frame(act, start);
     }
 
     /// ScummEngine::restoreCharsetBg.

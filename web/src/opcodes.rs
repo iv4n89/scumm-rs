@@ -729,7 +729,7 @@ impl Engine {
             self.set_result(0);
             return;
         }
-        let m = self.actors[act as usize].moving as i32;
+        let m = self.actors[act as usize].w.moving_flags() as i32;
         self.set_result(m);
     }
 
@@ -1114,12 +1114,7 @@ impl Engine {
         if a < 0 {
             return;
         }
-        let i = a as usize;
-        if i >= self.box_flags.len() {
-            self.box_flags.resize(i + 1, 0);
-        }
-        self.box_flags[i] = b;
-        self.boxes_dirty = true;
+        self.walk_boxes.set_box_flags(a as usize, b);
     }
 
     fn o2_resource_routines(&mut self) {

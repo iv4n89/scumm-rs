@@ -24,8 +24,6 @@ pub struct Actor {
     pub talk_color: u8,
     pub elevation: i32,
     pub walkbox: u8,
-    pub anim: u8,
-    pub frame: u8,
     pub palette: [u8; 16],
     pub sound: [i32; 4],
     /// Visible en la sala actual.
@@ -33,11 +31,11 @@ pub struct Actor {
     pub need_redraw: bool,
     /// Ancho en pixeles (para el hit-test aproximado).
     pub width: i32,
-    /// Destino del paseo, en unidades gruesas.
-    pub walk_x: i32,
-    pub walk_y: i32,
-    /// Direccion a la que quiere girar (-1 = ninguna).
-    pub target_facing: i32,
+    /// Andador del crate maniac-actor: estado de verdad de la posicion,
+    /// direccion y movimiento (ver actors.rs).
+    pub w: maniac_actor::Actor,
+    /// Estado de animacion del disfraz (CostumeData).
+    pub cost: costume::ActorCostume,
 }
 
 impl Actor {
@@ -47,14 +45,12 @@ impl Actor {
             room: 0,
             x: 0,
             y: 0,
-            facing: 0,
+            facing: 180,
             moving: false,
             costume: 0,
             talk_color: 15,
             elevation: 0,
             walkbox: 0xFF,
-            anim: 0,
-            frame: 0,
             palette: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15],
             sound: [0; 4],
             // ScummVM: un actor nace oculto; showActor lo muestra al
@@ -62,9 +58,8 @@ impl Actor {
             visible: false,
             need_redraw: true,
             width: 16,
-            walk_x: 0,
-            walk_y: 0,
-            target_facing: -1,
+            w: maniac_actor::Actor::new(number.max(0) as usize),
+            cost: costume::ActorCostume::new(),
         }
     }
 
@@ -218,9 +213,12 @@ pub struct Engine {
     pub objects_dirty: bool,
     /// Imagen decodificada de cada objeto local (mismo indice que objs.local).
     pub obj_images: Vec<Option<objimage::ObjectImage>>,
-    /// Flags de caja fijadas por o3_setBoxFlags (indice = numero de caja).
-    pub box_flags: Vec<u8>,
-    pub boxes_dirty: bool,
+    /// Imagen completa de la sala decodificada con su mascara zplane.
+    pub room_mask: Option<objimage::ObjectImage>,
+    /// Cajas de la sala actual.
+    pub walk_boxes: maniac_actor::WalkBoxes,
+    /// Disfraces ya cargados (indice = numero de disfraz).
+    pub costumes: Vec<Option<costume::Costume>>,
     /// Bytes de la lista de recursos que la sala precarga.
     pub room_preload: Vec<u8>,
     /// Trazado de opcodes (depuracion): registros de 9 bytes
@@ -295,8 +293,9 @@ impl Engine {
             ego_positioned: false,
             objects_dirty: true,
             obj_images: Vec::new(),
-            box_flags: Vec::new(),
-            boxes_dirty: true,
+            room_mask: None,
+            walk_boxes: maniac_actor::WalkBoxes::default(),
+            costumes: Vec::new(),
             room_preload: Vec::new(),
             trace: Vec::new(),
             trace_on: false,
@@ -350,8 +349,14 @@ impl Engine {
         let num_objects = self.room_blk.get(20).copied().unwrap_or(0) as usize;
         let start = 28 + num_objects * 4;
         self.room_preload = self.room_blk.get(start..).unwrap_or(&[]).to_vec();
-        self.box_flags.clear();
-        self.boxes_dirty = true;
+        self.room_mask = objimage::ObjectImage::parse_sized(
+            &self.room_blk,
+            header.im00 as usize,
+            header.width as i32,
+            header.height as i32,
+        );
+        self.walk_boxes =
+            maniac_actor::WalkBoxes::parse(&self.room_blk, header.box_offs as usize).unwrap_or_default();
         self.objects_dirty = true;
         self.full_redraw = true;
         true
@@ -492,9 +497,10 @@ impl Engine {
         self.check_and_run_sentence_script();
 
         if self.room != 0 {
-            self.update_actors();
+            self.walk_actors();
             self.update_camera();
             self.objs.update_object_states();
+            self.animate_actors();
             let ego_changed = old_ego != self.vars.read(vars::VAR_EGO);
             self.handle_mouse_over(ego_changed);
         }

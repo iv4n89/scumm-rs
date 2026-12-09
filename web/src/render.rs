@@ -65,23 +65,70 @@ impl Engine {
                 screen.put(x as i32, MAIN_TOP + y as i32, c);
             }
         }
-        self.draw_room_objects(screen);
+        // Mascara zplane visible (fila a fila, 320 x h), como el buffer de
+        // getMaskBuffer: la de la sala y encima la de cada objeto dibujado.
+        let mut zmask = vec![false; SCREEN_W * h];
+        if let Some(img) = &self.room_mask {
+            for y in 0..h {
+                for x in 0..SCREEN_W {
+                    zmask[y * SCREEN_W + x] = img.mask_at((x + self.camera_x) as i32, y as i32);
+                }
+            }
+        }
+        self.draw_room_objects(screen, &mut zmask);
+        self.draw_actors(screen, h as i32, &zmask);
+    }
+
+    /// processActors + drawActorCostume: actores de la sala ordenados por y.
+    ///
+    /// Cada actor usa la mascara de su caja (getMaskFromBox; en v2 solo hay
+    /// un plano, asi que cualquier valor distinto de 0 recorta).
+    fn draw_actors(&self, screen: &mut Surface, h: i32, zmask: &[bool]) {
+        let mut layer = costume::Surface::new(SCREEN_W as i32, h);
+        for i in self.sorted_actors() {
+            let a = &self.actors[i];
+            if !a.visible {
+                continue;
+            }
+            let Some(Some(cost)) = self.costumes.get(a.costume as usize) else { continue };
+            let (sx, sy) =
+                costume::actor_screen_pos(a.x, a.y, a.elevation, a.facing, self.camera_x as i32);
+            let remap = cost.remap(&a.palette);
+            layer.clear(costume::TRANSPARENT);
+            let Some(out) = a.cost.draw(cost, &mut layer, sx, sy, a.facing, &remap) else {
+                continue;
+            };
+            let masked = self.walk_boxes.box_mask(a.walkbox as usize) != 0 || a.walkbox == 255;
+            let b = out.bounds.intersect(&costume::Rect::surface(&layer));
+            for y in b.top..b.bottom {
+                for x in b.left..b.right {
+                    let c = layer.get(x, y);
+                    if c == costume::TRANSPARENT {
+                        continue;
+                    }
+                    if masked && zmask[(y as usize) * SCREEN_W + x as usize] {
+                        continue;
+                    }
+                    screen.put(x, MAIN_TOP + y, c);
+                }
+            }
+        }
     }
 
     /// ScummEngine::drawRoomObjects (v2: mascara kObjectStateIntrinsic).
-    fn draw_room_objects(&self, screen: &mut Surface) {
+    fn draw_room_objects(&self, screen: &mut Surface, zmask: &mut [bool]) {
         let n = self.objs.local.len().min(self.obj_images.len());
         for i in (1..n).rev() {
             let od = &self.objs.local[i];
             if od.obj_nr > 0 && od.state & K_OBJECT_STATE_INTRINSIC != 0 {
-                self.draw_room_object(screen, i);
+                self.draw_room_object(screen, zmask, i);
             }
         }
     }
 
     /// ScummEngine::drawRoomObject: solo se dibuja si toda la cadena de
     /// padres esta en el estado que el hijo espera.
-    fn draw_room_object(&self, screen: &mut Surface, i: usize) {
+    fn draw_room_object(&self, screen: &mut Surface, zmask: &mut [bool], i: usize) {
         let mut od = &self.objs.local[i];
         if od.obj_nr < 1 || od.state == 0 {
             return;
@@ -89,7 +136,7 @@ impl Engine {
         loop {
             let a = od.parentstate;
             if od.parent == 0 {
-                self.draw_object(screen, i);
+                self.draw_object(screen, zmask, i);
                 return;
             }
             let Some(p) = self.objs.local.get(od.parent as usize) else { return };
@@ -101,7 +148,7 @@ impl Engine {
     }
 
     /// ScummEngine::drawObject: opaco, recortado a la ventana de la camara.
-    fn draw_object(&self, screen: &mut Surface, i: usize) {
+    fn draw_object(&self, screen: &mut Surface, zmask: &mut [bool], i: usize) {
         let Some(Some(img)) = self.obj_images.get(i) else { return };
         let od = &self.objs.local[i];
         let x0 = od.x_pos - self.camera_x as i32;
@@ -118,6 +165,9 @@ impl Engine {
                 }
                 let c = self.room_palette[(img.pixel(x, y) & 0x0F) as usize];
                 screen.put(sx, MAIN_TOP + ry, c);
+                if let Some(m) = zmask.get_mut(ry as usize * SCREEN_W + sx as usize) {
+                    *m = img.mask_at(x, y);
+                }
             }
         }
     }

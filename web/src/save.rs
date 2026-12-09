@@ -102,8 +102,8 @@ pub fn serialize(e: &Engine) -> Vec<u8> {
         w.u8(a.talk_color);
         w.i32(a.elevation);
         w.u8(a.walkbox);
-        w.u8(a.anim);
-        w.u8(a.frame);
+        w.u8(a.cost.chore() as u8);
+        w.u8(a.w.frame());
         for c in a.palette.iter() {
             w.u8(*c);
         }
@@ -218,8 +218,8 @@ fn deserialize_inner(e: &mut Engine, blob: &[u8]) -> Option<bool> {
         let talk_color = r.u8()?;
         let elevation = r.i32()?;
         let walkbox = r.u8()?;
-        let anim = r.u8()?;
-        let frame = r.u8()?;
+        let _chore = r.u8()?;
+        let _frame = r.u8()?;
         let mut palette = [0u8; 16];
         for c in palette.iter_mut() {
             *c = r.u8()?;
@@ -232,18 +232,19 @@ fn deserialize_inner(e: &mut Engine, blob: &[u8]) -> Option<bool> {
         let a = &mut e.actors[i];
         a.number = number;
         a.room = room_a;
-        a.x = x;
-        a.y = y;
-        a.walk_x = x;
-        a.walk_y = y;
-        a.facing = facing;
-        a.moving = moving;
+        // El andador y el disfraz se restauran de forma aproximada: posicion,
+        // direccion, caja y disfraz; la animacion se reinicia.
+        let _ = moving;
+        a.w.stop_moving();
+        a.w.set_pos(x, y);
+        a.w.face_degrees(facing.rem_euclid(360) as u16);
+        a.w.set_walkbox(walkbox as i32);
+        a.w.set_costume(costume.max(0) as u16);
+        a.cost.reset();
+        a.sync();
         a.costume = costume;
         a.talk_color = talk_color;
         a.elevation = elevation;
-        a.walkbox = walkbox;
-        a.anim = anim;
-        a.frame = frame;
         a.palette = palette;
         a.sound = sound;
         e.actor_names[i] = name;

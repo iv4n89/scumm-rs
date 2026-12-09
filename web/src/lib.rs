@@ -7,6 +7,7 @@
 //! funciones C, y JS escribe los ficheros .LFL directamente en la memoria
 //! lineal del modulo y lee de vuelta el framebuffer RGBA.
 
+pub mod actors;
 pub mod audio;
 pub mod engine;
 pub mod gfx;

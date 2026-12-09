@@ -107,126 +107,13 @@ impl Engine {
         }
     }
 
-    /// Actor::putActor.
-    pub fn put_actor(&mut self, id: i32, x: i32, y: i32, room: i32) {
-        let Some(i) = self.actor_index(id) else { return };
-        if self.actors[i].visible && self.room as i32 != room && self.talking_actor == id {
-            self.stop_talk();
-        }
-        {
-            let a = &mut self.actors[i];
-            a.x = x;
-            a.y = y;
-            a.room = room;
-            a.need_redraw = true;
-        }
-        if self.vars.read(vars::VAR_EGO) == id {
-            self.ego_positioned = true;
-        }
-        let in_room = self.actor_in_current_room(id);
-        if self.actors[i].visible {
-            if in_room {
-                // stopActorMoving + startAnimActor(standFrame); adjustActorPos
-                // llegara con la integracion del crate de cajas.
-                self.actor_stop_moving(id);
-            } else {
-                self.hide_actor(id);
-            }
-        } else if in_room {
-            self.show_actor(id);
-        }
-        self.full_redraw = true;
-    }
 
-    /// Actor::hideActor.
-    pub fn hide_actor(&mut self, id: i32) {
-        let Some(i) = self.actor_index(id) else { return };
-        if !self.actors[i].visible {
-            return;
-        }
-        if self.actors[i].moving {
-            self.actor_stop_moving(id);
-        }
-        let a = &mut self.actors[i];
-        a.visible = false;
-        a.need_redraw = false;
-        self.full_redraw = true;
-    }
 
-    /// Actor::showActor.
-    pub fn show_actor(&mut self, id: i32) {
-        let Some(i) = self.actor_index(id) else { return };
-        if self.room == 0 || self.actors[i].visible {
-            return;
-        }
-        let a = &mut self.actors[i];
-        a.visible = true;
-        a.need_redraw = true;
-    }
 
-    /// ScummEngine::showActors.
-    pub fn show_actors(&mut self) {
-        for id in 1..self.actors.len() as i32 {
-            if self.actor_in_current_room(id) {
-                self.show_actor(id);
-            }
-        }
-    }
 
-    /// Actor::startWalkActor. De momento el desplazamiento es directo: el
-    /// crate de cajas/actor sustituira esta version con el camino por cajas.
-    pub fn actor_start_walk(&mut self, id: i32, dest_x: i32, dest_y: i32, dir: i32) {
-        let Some(i) = self.actor_index(id) else { return };
-        if !self.actor_in_current_room(id) {
-            let a = &mut self.actors[i];
-            a.x = dest_x;
-            a.y = dest_y;
-            if dir != -1 {
-                a.facing = dir;
-            }
-            return;
-        }
-        let a = &mut self.actors[i];
-        a.walk_x = dest_x;
-        a.walk_y = dest_y;
-        a.moving = true;
-        if dir != -1 {
-            a.target_facing = dir;
-        } else {
-            a.target_facing = -1;
-        }
-    }
 
-    pub fn actor_stop_moving(&mut self, id: i32) {
-        let Some(i) = self.actor_index(id) else { return };
-        let a = &mut self.actors[i];
-        a.moving = false;
-        a.walk_x = a.x;
-        a.walk_y = a.y;
-    }
 
-    /// Actor::setDirection (direccion en grados, 0/90/180/270).
-    pub fn actor_set_direction(&mut self, id: i32, direction: i32) {
-        let Some(i) = self.actor_index(id) else { return };
-        let direction = (direction + 360) % 360;
-        let a = &mut self.actors[i];
-        if a.facing == direction {
-            return;
-        }
-        a.facing = direction;
-        a.need_redraw = true;
-    }
 
-    /// Actor::turnToDirection.
-    pub fn actor_turn_to_direction(&mut self, id: i32, newdir: i32) {
-        if newdir == -1 {
-            return;
-        }
-        let Some(i) = self.actor_index(id) else { return };
-        self.actors[i].target_facing = newdir;
-        // En v2 el giro se hace paso a paso; aqui se aplica directamente.
-        self.actor_set_direction(id, newdir);
-    }
 
     /// Actor::faceToObject (variante v2).
     pub fn actor_face_to_object(&mut self, id: i32, obj: i32) {
@@ -247,24 +134,7 @@ impl Engine {
         self.actor_turn_to_direction(id, dir);
     }
 
-    /// Actor::animateActor: los 2 bits bajos son la direccion y el resto la
-    /// coreografia.
-    pub fn actor_animate(&mut self, id: i32, anim: i32) {
-        let Some(i) = self.actor_index(id) else { return };
-        let a = &mut self.actors[i];
-        a.anim = anim as u8;
-        a.need_redraw = true;
-    }
 
-    /// Actor::setActorCostume.
-    pub fn actor_set_costume(&mut self, id: i32, costume: i32) {
-        let Some(i) = self.actor_index(id) else { return };
-        let a = &mut self.actors[i];
-        a.costume = costume;
-        a.anim = 0;
-        a.frame = 0;
-        a.need_redraw = true;
-    }
 
     /// Actor::setPalette.
     pub fn actor_set_palette(&mut self, id: i32, idx: i32, val: i32) {
@@ -282,40 +152,6 @@ impl Engine {
         self.actors[i].elevation = elevation;
     }
 
-    /// Avanza un paso a los actores que estan caminando. Version provisional:
-    /// el crate de cajas/actor la sustituira por el camino por cajas.
-    pub fn update_actors(&mut self) {
-        for i in 1..NUM_ACTORS {
-            let a = &mut self.actors[i];
-            if !a.moving {
-                continue;
-            }
-            let dx = a.walk_x - a.x;
-            let dy = a.walk_y - a.y;
-            if dx == 0 && dy == 0 {
-                a.moving = false;
-                a.need_redraw = true;
-                continue;
-            }
-            // Direccion segun el eje dominante (getAngleFromPos de v2).
-            let ax = dx * 8;
-            let ay = dy * 2;
-            a.facing = if ax.abs() > ay.abs() {
-                if ax > 0 {
-                    90
-                } else {
-                    270
-                }
-            } else if ay > 0 {
-                0
-            } else {
-                180
-            };
-            a.x += dx.signum();
-            a.y += dy.signum();
-            a.need_redraw = true;
-        }
-    }
 
     // --- objetos y actores como un solo espacio de ids --------------------
 

@@ -265,6 +265,11 @@ async function boot() {
 
     drainSoundEvents();
     pumpStreams();
+    if (audio !== null) {
+      const paused = ex.mm_paused() !== 0;
+      if (paused && audio.state === 'running') audio.suspend();
+      else if (!paused && audio.state === 'suspended' && !muted) audio.resume();
+    }
 
     const ptr = ex.mm_render();
     // La memoria puede crecer entre frames: hay que rehacer la vista.
@@ -346,7 +351,9 @@ function installInput() {
     if (e.ctrlKey || e.metaKey || e.altKey) return;
     if (e.target instanceof HTMLInputElement) return;
     let code = 0;
-    if (e.key === 'Escape') code = 27;
+    const fkey = /^F([1-9])$/.exec(e.key);
+    if (fkey) code = 314 + Number(fkey[1]);   // F1..F9 -> 315..323 (F5: menu)
+    else if (e.key === 'Escape') code = 27;
     else if (e.key === 'Enter') code = 13;
     else if (e.key === ' ') code = 32;
     else if (e.key.length === 1) code = e.key.charCodeAt(0);
@@ -380,7 +387,9 @@ function installUi() {
     const n = currentSlot();
     if (n < 0) return;
     if (ex.mm_load_state(n) !== 0) {
-      setMsg('el hueco ' + n + ' esta vacio');
+      setMsg(ex.mm_slot_len(n) === 0
+        ? 'el hueco ' + n + ' esta vacio'
+        : 'el hueco ' + n + ' es de una version anterior y no se puede cargar');
       return;
     }
     stopAllSounds();

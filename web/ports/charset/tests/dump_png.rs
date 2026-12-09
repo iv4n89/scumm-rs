@@ -145,3 +145,13 @@ fn dump_game_words() {
     }
     write_png("words.png", &surf);
 }
+
+#[test]
+fn dump_spanish_patch() {
+    let (en, es) = (Font::v2(), Font::v2_spanish());
+    let s: &[u8] = b"$%'=[\\]{|}~";
+    let mut surf = Surface::new(s.len() as i32 * 9 + 1, 2 * 10 + 1);
+    en.draw_string(&mut surf, 1, 1, s, 15);
+    es.draw_string(&mut surf, 1, 11, s, 14);
+    write_png("spanish.png", &surf);
+}

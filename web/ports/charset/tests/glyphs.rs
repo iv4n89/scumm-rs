@@ -260,3 +260,14 @@ fn surface_ignores_out_of_bounds() {
     let neg = Surface::new(-4, 2);
     assert!(neg.data.is_empty());
 }
+
+#[test]
+fn spanish_font_patches_only_the_mapped_codes() {
+    // spanishCharsetDataV2 de ScummVM: $ % ' = [ \ ] { | } ~
+    let mapped: &[u8] = b"$%'=[\\]{|}~";
+    let (en, es) = (Font::v2(), Font::v2_spanish());
+    for c in 0u8..128 {
+        let same = en.glyph(c) == es.glyph(c);
+        assert_eq!(same, !mapped.contains(&c), "codigo {c}");
+    }
+}

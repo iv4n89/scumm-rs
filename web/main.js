@@ -121,9 +121,119 @@ function stopAllSounds() {
   for (const id of Array.from(streams.keys())) stopStream(id);
 }
 
+// --- musica de NES --------------------------------------------------------
+// La version de DOS solo tiene musica en el titulo y la intro. Encima del
+// juego suena la banda sonora de NES: tema de titulo y un tema por chaval.
+// Si falta un fichero en music/, se usa lo que traiga el juego.
+
+const MUSIC_DIR = 'music/';
+const MUSIC_VOLUME = 0.5;
+const MUSIC_FADE = 0.6;          // segundos de fundido al cambiar de tema
+const MUSIC_CACHE = 3;           // pistas decodificadas en memoria
+const TITLE_ROOMS = new Set([45, 33]);          // titulo/seleccion e intro
+const DOS_MUSIC = new Set([54, 56, 57, 58]);    // musica de DOS que se sustituye
+// VAR_EGO -> fichero del tema del chaval.
+const KID_TRACK = {
+  1: 'syd', 2: 'razor', 3: 'dave', 4: 'michael', 5: 'bernard', 6: 'wendy', 7: 'jeff',
+};
+const music = {
+  want: null,        // pista que toca segun el estado del juego
+  node: null,        // AudioBufferSourceNode sonando
+  gain: null,
+  cache: new Map(),  // nombre -> AudioBuffer
+  missing: new Set(),
+  loops: {},         // nombre -> [inicio, fin] en segundos (music/loops.json)
+};
+
+function wantedTrack() {
+  if (TITLE_ROOMS.has(ex.mm_current_room())) return 'titulo';
+  return KID_TRACK[ex.mm_var(0)] || null;
+}
+
+async function loadTrack(name) {
+  if (music.cache.has(name)) return music.cache.get(name);
+  if (music.missing.has(name)) return null;
+  try {
+    const res = await fetch(MUSIC_DIR + name + '.mp3');
+    if (!res.ok) throw new Error(res.status);
+    const buffer = await audio.decodeAudioData(await res.arrayBuffer());
+    music.cache.set(name, buffer);
+    while (music.cache.size > MUSIC_CACHE) {
+      music.cache.delete(music.cache.keys().next().value);
+    }
+    return buffer;
+  } catch (_) {
+    music.missing.add(name);
+    return null;
+  }
+}
+
+function fadeOutMusic() {
+  if (music.node === null) return;
+  const { node, gain } = music;
+  const t = audio.currentTime;
+  gain.gain.cancelScheduledValues(t);
+  gain.gain.setValueAtTime(gain.gain.value, t);
+  gain.gain.linearRampToValueAtTime(0, t + MUSIC_FADE);
+  try { node.stop(t + MUSIC_FADE + 0.05); } catch (_) { /* ya parado */ }
+  music.node = null;
+  music.gain = null;
+}
+
+async function startTrack(name) {
+  const buffer = await loadTrack(name);
+  if (music.want !== name || buffer === null || muted) return;
+  const t = audio.currentTime;
+  const gain = audio.createGain();
+  gain.gain.setValueAtTime(0, t);
+  gain.gain.linearRampToValueAtTime(MUSIC_VOLUME, t + MUSIC_FADE);
+  gain.connect(audio.destination);
+  const src = audio.createBufferSource();
+  src.buffer = buffer;
+  src.loop = true;
+  const loop = music.loops[name];
+  if (loop) {
+    src.loopStart = loop[0];
+    src.loopEnd = loop[1] || buffer.duration;
+  }
+  src.connect(gain);
+  src.start();
+  music.node = src;
+  music.gain = gain;
+  for (const id of DOS_MUSIC) stopSound(id);
+}
+
+// Se llama cada frame: cambia de tema cuando cambia la sala o el chaval.
+function updateMusic() {
+  if (audio === null || muted) return;
+  const want = wantedTrack();
+  if (want === music.want) return;
+  music.want = want;
+  fadeOutMusic();
+  if (want !== null) startTrack(want);
+}
+
+function stopMusic() {
+  if (audio !== null) fadeOutMusic();
+  music.want = null;
+}
+
+// La musica de DOS calla mientras haya una pista de NES para ese momento.
+function replacedByNes(id) {
+  return DOS_MUSIC.has(id) && music.want !== null && !music.missing.has(music.want);
+}
+
+async function loadMusicLoops() {
+  try {
+    const res = await fetch(MUSIC_DIR + 'loops.json');
+    if (res.ok) music.loops = await res.json();
+  } catch (_) { /* opcional */ }
+}
+
 function playSound(id) {
   stopSound(id);
   if (muted || !ensureAudio()) return;
+  if (replacedByNes(id)) return;
   if ((ex.mm_sound_info(id) & 2) !== 0) {
     startStream(id);
     return;
@@ -265,6 +375,7 @@ async function boot() {
 
     drainSoundEvents();
     pumpStreams();
+    updateMusic();
     if (audio !== null) {
       const paused = ex.mm_paused() !== 0;
       if (paused && audio.state === 'running') audio.suspend();
@@ -283,6 +394,7 @@ async function boot() {
     requestAnimationFrame(frame);
   }
   requestAnimationFrame(frame);
+  loadMusicLoops();
 
   setMsg(debugRoom !== null ? 'sala ' + debugRoom : 'listo');
   installInput();
@@ -410,7 +522,10 @@ function installUi() {
   btnMute.addEventListener('click', () => {
     muted = !muted;
     btnMute.textContent = muted ? 'Sonido: no' : 'Sonido: sí';
-    if (muted) stopAllSounds();
+    if (muted) {
+      stopAllSounds();
+      stopMusic();
+    }
   });
 }
 

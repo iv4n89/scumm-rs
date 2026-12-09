@@ -1,12 +1,214 @@
-//! Render completo de la escena (fondo, objetos, actores, interfaz y texto).
+//! Composicion del frame completo de MM V2: pantalla de texto (y 0..16),
+//! sala (16..144) y pantalla de verbos (144..200).
 //!
-//! Sustituye al render provisional de `engine.rs`.
+//! ScummVM pinta por zonas sucias; aqui se recompone todo en cada frame a
+//! partir del estado, con el mismo resultado visual. Referencias: gfx.cpp
+//! (drawStripToScreen, isLightOn), verbs.cpp (drawVerb, redrawVerbs,
+//! redrawV2Inventory, checkV2MouseOver) y script_v2.cpp (drawSentence).
 
-use crate::engine::Engine;
+use charset::{Font, Surface, TRANSPARENT};
+
+use crate::engine::{
+    Engine, NUM_VERBS, USERSTATE_IFACE_INVENTORY, USERSTATE_IFACE_SENTENCE, USERSTATE_IFACE_VERBS,
+};
+use crate::gfx::{SCREEN_H, SCREEN_W};
+use crate::object::K_OBJECT_STATE_INTRINSIC;
+use crate::input::{K_INVENTORY_DOWN_ARROW, K_INVENTORY_UP_ARROW, MAIN_TOP, MOUSE_OVER_BOXES, VERB_TOP};
+use crate::vars;
+
+/// LIGHTMODE_room_lights_on.
+const LIGHTMODE_ROOM_LIGHTS_ON: i32 = 1 << 1;
+/// Color de la linea de frase (_string[2].color en PC).
+const SENTENCE_COLOR: u8 = 13;
+/// Caracteres visibles por objeto del inventario.
+const INV_MAX_CHARS: usize = 18;
 
 impl Engine {
     /// Dibuja el frame completo en `self.fb` (320x200 RGBA).
     pub fn render_full(&mut self) {
-        self.render();
+        let mut screen = Surface::new(SCREEN_W as i32, SCREEN_H as i32);
+        screen.data.fill(0);
+        self.draw_room(&mut screen);
+        self.draw_verb_screen(&mut screen);
+        // Texto de dialogo por encima de todo.
+        for (dst, &src) in screen.data.iter_mut().zip(self.text.surf.data.iter()) {
+            if src != TRANSPARENT {
+                *dst = src;
+            }
+        }
+        for y in 0..SCREEN_H {
+            for x in 0..SCREEN_W {
+                let c = screen.data[y * SCREEN_W + x];
+                self.fb.put(x, y, c);
+            }
+        }
+    }
+
+    fn is_light_on(&self) -> bool {
+        self.vars.read(vars::VAR_CURRENT_LIGHTS) & LIGHTMODE_ROOM_LIGHTS_ON != 0
+    }
+
+    /// Fondo de la sala con la camara aplicada (objetos y actores: pendiente).
+    fn draw_room(&self, screen: &mut Surface) {
+        if self.room == 0 || self.room_h == 0 || !self.is_light_on() {
+            return;
+        }
+        let h = self.room_h.min((VERB_TOP - MAIN_TOP) as usize);
+        for y in 0..h {
+            for x in 0..SCREEN_W {
+                let sx = x + self.camera_x;
+                if sx >= self.room_w {
+                    continue;
+                }
+                let c = self.background[sx * self.room_h + y];
+                let c = self.room_palette[(c & 0x0F) as usize];
+                screen.put(x as i32, MAIN_TOP + y as i32, c);
+            }
+        }
+        self.draw_room_objects(screen);
+    }
+
+    /// ScummEngine::drawRoomObjects (v2: mascara kObjectStateIntrinsic).
+    fn draw_room_objects(&self, screen: &mut Surface) {
+        let n = self.objs.local.len().min(self.obj_images.len());
+        for i in (1..n).rev() {
+            let od = &self.objs.local[i];
+            if od.obj_nr > 0 && od.state & K_OBJECT_STATE_INTRINSIC != 0 {
+                self.draw_room_object(screen, i);
+            }
+        }
+    }
+
+    /// ScummEngine::drawRoomObject: solo se dibuja si toda la cadena de
+    /// padres esta en el estado que el hijo espera.
+    fn draw_room_object(&self, screen: &mut Surface, i: usize) {
+        let mut od = &self.objs.local[i];
+        if od.obj_nr < 1 || od.state == 0 {
+            return;
+        }
+        loop {
+            let a = od.parentstate;
+            if od.parent == 0 {
+                self.draw_object(screen, i);
+                return;
+            }
+            let Some(p) = self.objs.local.get(od.parent as usize) else { return };
+            od = p;
+            if od.state & K_OBJECT_STATE_INTRINSIC != a {
+                return;
+            }
+        }
+    }
+
+    /// ScummEngine::drawObject: opaco, recortado a la ventana de la camara.
+    fn draw_object(&self, screen: &mut Surface, i: usize) {
+        let Some(Some(img)) = self.obj_images.get(i) else { return };
+        let od = &self.objs.local[i];
+        let x0 = od.x_pos - self.camera_x as i32;
+        let max_y = VERB_TOP - MAIN_TOP;
+        for x in 0..img.width() {
+            let sx = x0 + x;
+            if !(0..SCREEN_W as i32).contains(&sx) {
+                continue;
+            }
+            for y in 0..img.height() {
+                let ry = od.y_pos + y;
+                if ry >= max_y || ry >= self.room_h as i32 {
+                    break;
+                }
+                let c = self.room_palette[(img.pixel(x, y) & 0x0F) as usize];
+                screen.put(sx, MAIN_TOP + ry, c);
+            }
+        }
+    }
+
+    /// Dibuja `msg` (con codigos 0xFF ya convertidos) como drawString.
+    fn draw_ui_string(&self, font: &Font, screen: &mut Surface, x: i32, y: i32, msg: &[u8], color: u8) {
+        let text = self.convert_message_to_string(msg);
+        let mut left = x;
+        let mut i = 0;
+        while i < text.len() {
+            let c = text[i];
+            if c == 0xFF {
+                i += 2;
+                continue;
+            }
+            if left + font.char_width(c) > SCREEN_W as i32 {
+                break;
+            }
+            font.draw_char(screen, left, y, c, color & 0x0F);
+            left += font.char_width(c);
+            i += 1;
+        }
+    }
+
+    /// Recolorea `color` -> `hicolor` dentro de una caja (checkV2MouseOver).
+    fn highlight_box(screen: &mut Surface, b: usize) {
+        let bx = MOUSE_OVER_BOXES[b];
+        for y in bx.top..bx.bottom {
+            for x in bx.left..bx.right {
+                let (sx, sy) = (x, y + VERB_TOP);
+                if screen.get(sx, sy) == bx.color {
+                    screen.put(sx, sy, bx.hicolor);
+                }
+            }
+        }
+    }
+
+    fn draw_verb_screen(&self, screen: &mut Surface) {
+        let font = self.font();
+
+        if self.user_state & USERSTATE_IFACE_SENTENCE != 0 {
+            self.draw_ui_string(&font, screen, 0, VERB_TOP, &self.sentence_buf, SENTENCE_COLOR);
+        }
+
+        if self.user_state & USERSTATE_IFACE_VERBS != 0 {
+            let over = if self.cursor_state > 0 {
+                self.find_verb_at_pos(self.mouse_x, self.mouse_y)
+            } else {
+                0
+            };
+            for i in 1..NUM_VERBS {
+                let v = &self.verbs[i];
+                if v.saveid != 0 || v.curmode == 0 || v.verbid == 0 {
+                    continue;
+                }
+                let color = if v.curmode == 2 {
+                    v.dimcolor
+                } else if i == over && v.hicolor != 0 {
+                    v.hicolor
+                } else {
+                    v.color
+                };
+                self.draw_ui_string(&font, screen, v.left, v.top, &v.name, color);
+            }
+        }
+
+        if self.user_state & USERSTATE_IFACE_INVENTORY != 0 {
+            let ego = self.vars.read(vars::VAR_EGO) as u8;
+            let count = self.objs.get_inventory_count(ego);
+            let visible = (count - self.inventory_offset).clamp(0, 4);
+            for i in 0..visible as usize {
+                let obj = self.objs.find_inventory(ego, i as i32 + 1 + self.inventory_offset);
+                if obj == 0 {
+                    break;
+                }
+                let b = MOUSE_OVER_BOXES[i];
+                let mut name = self.get_obj_or_actor_name(obj);
+                name.truncate(INV_MAX_CHARS);
+                self.draw_ui_string(&font, screen, b.left, b.top + VERB_TOP, &name, b.color);
+            }
+            if self.inventory_offset > 0 {
+                let b = MOUSE_OVER_BOXES[K_INVENTORY_UP_ARROW];
+                self.draw_ui_string(&font, screen, b.left, b.top + VERB_TOP, b" \x01\x02", b.color);
+            }
+            if self.inventory_offset + 4 < count {
+                let b = MOUSE_OVER_BOXES[K_INVENTORY_DOWN_ARROW];
+                self.draw_ui_string(&font, screen, b.left, b.top + VERB_TOP, b" \x03\x04", b.color);
+            }
+            if let Some(b) = self.mouse_over_box() {
+                Self::highlight_box(screen, b);
+            }
+        }
     }
 }

@@ -229,6 +229,12 @@ pub extern "C" fn mm_mouse_up(x: i32, y: i32, button: u32) {
     ENGINE.with(|e| e.borrow_mut().mouse_up(x, y, button));
 }
 
+/// 1 si el juego esta en pausa (barra espaciadora).
+#[no_mangle]
+pub extern "C" fn mm_paused() -> u32 {
+    ENGINE.with(|e| e.borrow().paused as u32)
+}
+
 /// Tecla pulsada: codigo ASCII (27 = ESC) o codigo SCUMM < 0x200.
 #[no_mangle]
 pub extern "C" fn mm_key(code: u32) {
@@ -240,13 +246,13 @@ pub extern "C" fn mm_key(code: u32) {
 /// Guarda el estado actual en el hueco `slot` (0..99). Devuelve 0 si se pudo.
 #[no_mangle]
 pub extern "C" fn mm_save_state(slot: usize) -> i32 {
-    ENGINE.with(|e| if e.borrow_mut().save_state(slot) { 0 } else { -1 })
+    ENGINE.with(|e| if e.borrow_mut().save_state(slot, false) { 0 } else { -1 })
 }
 
 /// Carga el hueco `slot`. Devuelve 0 si se pudo.
 #[no_mangle]
 pub extern "C" fn mm_load_state(slot: usize) -> i32 {
-    ENGINE.with(|e| if e.borrow_mut().load_state(slot) { 0 } else { -1 })
+    ENGINE.with(|e| if e.borrow_mut().load_state(slot, false) { 0 } else { -1 })
 }
 
 /// Longitud del blob guardado en el hueco `slot` (0 = vacio).

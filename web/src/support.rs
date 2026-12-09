@@ -31,6 +31,10 @@ impl Rng {
         Rng { seed: 0x2545_F491 }
     }
 
+    pub fn seed(&self) -> u32 {
+        self.seed
+    }
+
     pub fn set_seed(&mut self, seed: u32) {
         self.seed = if seed == 0 { 0x2545_F491 } else { seed };
     }
@@ -832,7 +836,7 @@ impl Engine {
             0x20 => 3,   // unidad: disco duro
             0x40 => {
                 // cargar
-                if self.load_state(slot) {
+                if self.load_state(slot, true) {
                     3
                 } else {
                     5
@@ -840,7 +844,7 @@ impl Engine {
             }
             0x80 => {
                 // guardar
-                if self.save_state(slot) {
+                if self.save_state(slot, true) {
                     0
                 } else {
                     2
@@ -859,23 +863,29 @@ impl Engine {
     }
 
     /// Guardado del estado del motor. Devuelve false si no se pudo.
-    pub fn save_state(&mut self, slot: usize) -> bool {
+    ///
+    /// `from_script`: lo pide o4_saveLoadGame a mitad de opcode; la ranura en
+    /// curso se guarda apuntando al opcode siguiente.
+    pub fn save_state(&mut self, slot: usize, from_script: bool) -> bool {
         if slot >= self.save_slots.len() {
             return false;
         }
-        let blob = crate::save::serialize(self);
+        if from_script {
+            self.update_script_ptr();
+        }
+        let blob = crate::save::serialize(self, from_script);
         self.save_slots[slot] = Some(blob);
         true
     }
 
-    pub fn load_state(&mut self, slot: usize) -> bool {
+    pub fn load_state(&mut self, slot: usize, from_script: bool) -> bool {
         if slot >= self.save_slots.len() {
             return false;
         }
         let Some(blob) = self.save_slots[slot].clone() else {
             return false;
         };
-        crate::save::deserialize(self, &blob)
+        crate::save::deserialize(self, &blob, from_script)
     }
 
     // --- arranque ---------------------------------------------------------

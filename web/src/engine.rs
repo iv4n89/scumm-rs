@@ -50,7 +50,7 @@ impl Actor {
             costume: 0,
             talk_color: 15,
             elevation: 0,
-            walkbox: 0xFF,
+            walkbox: 0,
             palette: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15],
             sound: [0; 4],
             // ScummVM: un actor nace oculto; showActor lo muestra al
@@ -225,6 +225,8 @@ pub struct Engine {
     /// [guion i32][opcode u8][pos u32].
     pub trace: Vec<u8>,
     pub trace_on: bool,
+    /// Pausa con la barra espaciadora (printMessageAndPause en v2).
+    pub paused: bool,
 }
 
 impl Engine {
@@ -299,6 +301,7 @@ impl Engine {
             room_preload: Vec::new(),
             trace: Vec::new(),
             trace_on: false,
+            paused: false,
         }
     }
 
@@ -471,6 +474,9 @@ impl Engine {
     /// Como en `ScummEngine::go`, el bucle del juego solo da una vuelta cada
     /// `VAR_TIMER_NEXT` ticks (minimo 1) y recibe ese numero como `delta`.
     pub fn tick(&mut self) {
+        if self.paused {
+            return;
+        }
         self.frame = self.frame.wrapping_add(1);
         self.loop_wait += 1;
         let next = self.vars.read(vars::VAR_TIMER_NEXT).max(1) as u32;

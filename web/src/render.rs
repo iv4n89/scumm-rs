@@ -22,6 +22,8 @@ const LIGHTMODE_ROOM_LIGHTS_ON: i32 = 1 << 1;
 const SENTENCE_COLOR: u8 = 13;
 /// Caracteres visibles por objeto del inventario.
 const INV_MAX_CHARS: usize = 18;
+/// Mensaje de pausa (gsPause de ScummVM, en espanol).
+const PAUSE_MSG: &[u8] = b"Pausa. Pulsa ESPACIO para seguir.";
 
 impl Engine {
     /// Dibuja el frame completo en `self.fb` (320x200 RGBA).
@@ -35,6 +37,17 @@ impl Engine {
             if src != TRANSPARENT {
                 *dst = src;
             }
+        }
+        if self.paused {
+            // Mensaje de pausa en la linea de texto, como printMessageAndPause.
+            let font = self.font();
+            for p in screen.data[..SCREEN_W * 8].iter_mut() {
+                *p = 0;
+            }
+            let msg = PAUSE_MSG;
+            let w: i32 = msg.iter().map(|&c| font.char_width(c)).sum();
+            let x = ((SCREEN_W as i32 - w) / 2).max(0);
+            self.draw_ui_string(&font, &mut screen, x, 0, msg, 14);
         }
         for y in 0..SCREEN_H {
             for x in 0..SCREEN_W {

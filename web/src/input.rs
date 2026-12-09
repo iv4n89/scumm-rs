@@ -90,6 +90,10 @@ impl Engine {
     /// Boton pulsado (1 = izquierdo, 2 = derecho).
     pub fn mouse_down(&mut self, x: i32, y: i32, button: u32) {
         self.mouse_move(x, y);
+        if self.paused {
+            self.paused = false;
+            return;
+        }
         self.pending_input = if button == 2 { MBS_RIGHT_CLICK } else { MBS_LEFT_CLICK };
     }
 
@@ -100,6 +104,16 @@ impl Engine {
 
     /// Tecla pulsada (codigo ASCII o codigo SCUMM < 0x200).
     pub fn key_down(&mut self, code: u16) {
+        // ScummVM v2: la barra espaciadora pausa (printMessageAndPause) sin
+        // pasar por los guiones; cualquier tecla o clic la quita.
+        if self.paused {
+            self.paused = false;
+            return;
+        }
+        if code == b' ' as u16 {
+            self.paused = true;
+            return;
+        }
         if code != 0 && code < MBS_MAX_KEY {
             self.pending_input = code;
         }
@@ -119,6 +133,13 @@ impl Engine {
                 self.abort_cutscene();
                 self.mouse_and_keyboard_stat = exit_key as u16;
             }
+        }
+        // ScummEngine_v2::processKeyboard: las teclas F1..F9 (315..323) llegan
+        // a los guiones v1/v2 como 1..9.
+        let stat = self.mouse_and_keyboard_stat as i32;
+        if stat != 0 {
+            let v = if (315..=323).contains(&stat) { stat - 314 } else { stat };
+            self.vars.write(vars::VAR_KEYPRESS, v);
         }
     }
 

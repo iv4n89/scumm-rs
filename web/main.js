@@ -477,6 +477,13 @@ async function boot() {
       else if (!paused && audio.state === 'suspended' && !muted) audio.resume();
     }
 
+    // Callejon sin salida (deadends.rs): el aviso lo dibuja el motor;
+    // aqui se deja tambien en la barra y se hace vibrar el movil.
+    if (ex.mm_dead_end() >= 0) {
+      setMsg('callejón sin salida: ⟲ Atrás (o Retroceso) vuelve atrás en el tiempo');
+      if (navigator.vibrate) navigator.vibrate(200);
+    }
+
     const ptr = ex.mm_render();
     // La memoria puede crecer entre frames: hay que rehacer la vista.
     view.draw(new Uint8Array(ex.memory.buffer, ptr, SCREEN_W * SCREEN_H * 4));

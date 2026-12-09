@@ -47,6 +47,7 @@ impl Engine {
         screen.data.fill(0);
         self.draw_room(&mut screen);
         self.draw_verb_screen(&mut screen);
+        self.draw_assist(&mut screen);
         // Texto de dialogo por encima de todo.
         for (dst, &src) in screen.data.iter_mut().zip(self.text.surf.data.iter()) {
             if src != TRANSPARENT {

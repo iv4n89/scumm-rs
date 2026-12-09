@@ -10,6 +10,7 @@
 pub mod actors;
 pub mod audio;
 pub mod engine;
+pub mod hotspots;
 pub mod rewind;
 pub mod gfx;
 pub mod input;
@@ -215,7 +216,12 @@ pub extern "C" fn mm_camera_x() -> usize {
 /// Mueve el cursor virtual (coordenadas logicas 320x200).
 #[no_mangle]
 pub extern "C" fn mm_mouse_move(x: i32, y: i32) {
-    ENGINE.with(|e| e.borrow_mut().mouse_move(x, y));
+    ENGINE.with(|e| {
+        let mut e = e.borrow_mut();
+        // Un movimiento real del raton anula el objetivo elegido con Tab.
+        e.hotspot = None;
+        e.mouse_move(x, y);
+    });
 }
 
 /// Boton pulsado: 1 = izquierdo, 2 = derecho.
@@ -384,4 +390,23 @@ pub extern "C" fn mm_rewind() -> i32 {
 #[no_mangle]
 pub extern "C" fn mm_rewind_age() -> i32 {
     ENGINE.with(|e| e.borrow().rewind.next_age_secs().map(|s| s as i32).unwrap_or(-1))
+}
+
+/// Tab (dir 1) / Mayus+Tab (dir -1): siguiente objetivo en pantalla.
+/// Devuelve 1 si hay alguno.
+#[no_mangle]
+pub extern "C" fn mm_hotspot(dir: i32) -> i32 {
+    ENGINE.with(|e| e.borrow_mut().hotspot_step(dir) as i32)
+}
+
+/// Enter: clic en el objetivo elegido con Tab. Devuelve 1 si lo habia.
+#[no_mangle]
+pub extern "C" fn mm_hotspot_click() -> i32 {
+    ENGINE.with(|e| e.borrow_mut().hotspot_click() as i32)
+}
+
+/// Muestra u oculta las teclas de los verbos y del inventario.
+#[no_mangle]
+pub extern "C" fn mm_key_hints(on: u32) {
+    ENGINE.with(|e| e.borrow_mut().key_hints = on != 0);
 }

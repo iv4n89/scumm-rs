@@ -146,6 +146,10 @@ pub struct Engine {
     pub frame: u32,
     /// Maquina del tiempo (no se guarda en las partidas).
     pub rewind: crate::rewind::Rewind,
+    /// Objetivo elegido con Tab (ayuda de teclado).
+    pub hotspot: Option<crate::hotspots::Target>,
+    /// Mostrar las teclas de verbos e inventario (mientras se pulsa Mayus).
+    pub key_hints: bool,
 
     // --- estado añadido para el interprete de guiones -------------------
     pub rng: crate::support::Rng,
@@ -255,6 +259,8 @@ impl Engine {
             fb: Framebuffer::new(),
             frame: 0,
             rewind: Default::default(),
+            hotspot: None,
+            key_hints: false,
             rng: crate::support::Rng::new(),
             resource_mapper: [0; 128],
             room_palette: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15],

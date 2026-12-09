@@ -664,6 +664,48 @@ impl Actor {
         snap.speak(self.id, self.talk_pos_x, self.talk_pos_y, self.talk_color, text);
     }
 
+    // --- Operaciones para el integrador ------------------------------------
+
+    /// Fija _pos sin ajustar a cajas (putActor de un actor fuera de la sala
+    /// actual, o restaurar una partida).
+    pub fn set_pos(&mut self, x: i32, y: i32) {
+        self.pos = Point { x, y };
+        self.need_redraw = true;
+    }
+
+    /// Fija la caja actual sin mover al actor.
+    pub fn set_walkbox(&mut self, box_index: i32) {
+        self.set_box(box_index);
+    }
+
+    /// Actor::setDirection con notificacion al disfraz.
+    pub fn set_direction_with(&mut self, degrees: u16, snap: &mut dyn WalkSnap) {
+        self.set_direction(degrees, snap);
+    }
+
+    /// Actor::startAnimActor(f) para un actor de la sala actual.
+    pub fn start_anim(&mut self, f: u8, snap: &mut dyn WalkSnap) {
+        self.start_anim_actor(f, snap);
+    }
+
+    /// animateActor, coreografia 3: quita MF_TURN.
+    pub fn clear_turn(&mut self) {
+        self.moving &= !MF_TURN;
+    }
+
+    pub fn init_frame(&self) -> u8 {
+        self.init_frame
+    }
+    pub fn stand_frame(&self) -> u8 {
+        self.stand_frame
+    }
+    pub fn talk_start_frame(&self) -> u8 {
+        self.talk_start_frame
+    }
+    pub fn talk_stop_frame(&self) -> u8 {
+        self.talk_stop_frame
+    }
+
     // --- Consultas -------------------------------------------------------
 
     /// _moving distinto de 0, que es lo que comprueban o2_waitForActor

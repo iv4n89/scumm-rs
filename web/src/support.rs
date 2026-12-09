@@ -896,24 +896,21 @@ impl Engine {
     /// ScummEngine::restart.
     pub fn restart(&mut self) {
         self.stop_all_sounds();
-        self.kill_scripts_and_resources();
-        self.stop_talk();
-        self.vars.reset();
+        // Motor nuevo: solo sobreviven los datos del juego, los disfraces ya
+        // decodificados y las partidas guardadas. Asi no queda nada colgado
+        // (camara, texto, escena, inventario, pausa, paleta...).
+        let game = std::mem::take(&mut self.game);
+        let slots = std::mem::take(&mut self.save_slots);
+        let costumes = std::mem::take(&mut self.costumes);
+        let frame = self.frame;
+        *self = crate::engine::Engine::new();
+        self.game = game;
+        self.save_slots = slots;
+        self.costumes = costumes;
+        self.frame = frame;
         if let Some(index) = self.game.index.as_ref() {
             self.objs = crate::object::Objects::new(&index.object_flags);
         }
-        self.actors = (0..NUM_ACTORS)
-            .map(|i| crate::engine::Actor::new(i as i32))
-            .collect();
-        self.verbs = vec![crate::engine::VerbSlot::default(); NUM_VERBS];
-        self.sentence = vec![crate::engine::SentenceTab::default(); crate::engine::NUM_SENTENCE];
-        self.sentence_num = 0;
-        self.new_names = vec![0; crate::engine::NUM_NEW_NAMES];
-        self.object_name_res = vec![Vec::new(); crate::engine::NUM_NEW_NAMES];
-        self.actor_names = vec![Vec::new(); NUM_ACTORS];
-        self.room = 0;
-        self.room_blk.clear();
-        self.full_redraw = true;
         self.run_bootscript();
     }
 

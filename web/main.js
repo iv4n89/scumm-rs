@@ -396,6 +396,17 @@ function installUi() {
     setMsg('cargado el hueco ' + n);
   });
 
+  // Teclas para pantallas sin teclado.
+  const keyButton = (id, code) => {
+    document.getElementById(id).addEventListener('click', () => {
+      ensureAudio();
+      ex.mm_key(code);
+    });
+  };
+  keyButton('btn-esc', 27);
+  keyButton('btn-menu', 319);
+  keyButton('btn-pause', 32);
+
   btnMute.addEventListener('click', () => {
     muted = !muted;
     btnMute.textContent = muted ? 'Sonido: no' : 'Sonido: sí';

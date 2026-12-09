@@ -1,0 +1,24 @@
+[package]
+name = "maniac-web"
+version = "0.1.0"
+edition = "2021"
+license = "GPL-2.0-or-later"
+description = "Maniac Mansion (SCUMM v2, DOS) portado a Rust/WASM para navegador"
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+# Crates hoja ya validados (cada uno con sus propios tests).
+charset = { path = "ports/charset" }
+costume = { path = "ports/costume" }
+objimage = { path = "ports/objimage" }
+sound = { path = "ports/sound" }
+maniac-actor = { path = "ports/actor" }
+
+[profile.release]
+opt-level = "z"
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true

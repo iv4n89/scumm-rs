@@ -1,0 +1,18 @@
+# Crate hoja autocontenido: se declara raiz de workspace propia para no
+# quedar absorbido por el manifiesto de ../.. (web/Cargo.toml).
+[workspace]
+
+[package]
+name = "maniac-actor"
+version = "0.1.0"
+edition = "2021"
+license = "GPL-2.0-or-later"
+description = "Cajas de colision (walk boxes) y actor de SCUMM v2 para el port de Maniac Mansion a Rust/WASM"
+
+[lib]
+name = "maniac_actor"
+path = "src/lib.rs"
+crate-type = ["rlib"]
+
+[dependencies]
+# Sin dependencias externas a proposito.

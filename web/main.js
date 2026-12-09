@@ -123,31 +123,83 @@ function stopAllSounds() {
 
 // --- musica de NES --------------------------------------------------------
 // La version de DOS solo tiene musica en el titulo y la intro. Encima del
-// juego suena la banda sonora de NES: tema de titulo y un tema por chaval.
-// Si falta un fichero en music/, se usa lo que traiga el juego.
+// juego suena la banda sonora de NES. Prioridad, de mayor a menor:
+//   1. musica que suena dentro del juego (radio, Victrola, arcade...): sale
+//      de los sonidos de DOS que la disparan, que entonces no se reproducen;
+//   2. pista propia de la sala (titulo, plato de TV, editorial, Edsel...);
+//   3. escenas "Mientras tanto..." sin el chaval actual: tema de los Edison;
+//   4. tema del chaval que se controla (VAR_EGO).
+// Si falta un fichero en music/, en ese momento suena lo que traiga el juego.
 
 const MUSIC_DIR = 'music/';
 const MUSIC_VOLUME = 0.5;
 const MUSIC_FADE = 0.6;          // segundos de fundido al cambiar de tema
 const MUSIC_CACHE = 3;           // pistas decodificadas en memoria
-const TITLE_ROOMS = new Set([45, 33]);          // titulo/seleccion e intro
-const DOS_MUSIC = new Set([54, 56, 57, 58]);    // musica de DOS que se sustituye
-// VAR_EGO -> fichero del tema del chaval.
+const CUTSCENE_DELAY = 1500;     // ms de escena antes de pasar al tema Edison
+const VAR_CURSORSTATE = 21;      // vale 200 durante una escena (o2_cutscene)
+
+// VAR_EGO -> tema del chaval.
 const KID_TRACK = {
   1: 'syd', 2: 'razor', 3: 'dave', 4: 'michael', 5: 'bernard', 6: 'wendy', 7: 'jeff',
 };
+// Salas con pista propia.
+const ROOM_TRACK = {
+  45: 'titulo', 33: 'titulo',              // titulo/seleccion e intro
+  2: 'dr_fred', 31: 'dr_fred',             // laboratorio del Dr. Fred
+  40: 'mark', 41: 'mark',                  // anuncio y oficina de la editorial
+  42: 'talk_show',                         // plato de television
+  32: 'edsel', 46: 'edsel', 48: 'edsel',   // el Edsel despega
+  39: 'arcade',                            // records de Lio de Meteoritos
+};
+// Musica de DOS de la intro: calla si suena el titulo de NES.
+const DOS_INTRO_MUSIC = new Set([56, 57, 58]);
+
+// Sonido de DOS -> pista de NES que lo sustituye (o null si se deja).
+function soundTrack(id, room) {
+  switch (id) {
+    case 20: // radio o equipo de musica encendidos
+      if (room === 20) return 'eddie_van_tentacle';
+      if (room === 21) return 'radio_espacial';
+      return 'doo_dop_deep';
+    case 44: return 'tentaculo';                       // disco en la Victrola
+    case 11: return room === 18 ? 'arcade' : null;      // Lio de Meteoritos
+    case 59: return 'fusion_nuclear';                  // alarma del reactor
+    case 69: return 'explosion';
+    case 55: return 'final';
+    default: return null;
+  }
+}
+
 const music = {
   want: null,        // pista que toca segun el estado del juego
+  playing: null,     // pista que suena (o que termino, si no hace bucle)
   node: null,        // AudioBufferSourceNode sonando
   gain: null,
   cache: new Map(),  // nombre -> AudioBuffer
   missing: new Set(),
   loops: {},         // nombre -> [inicio, fin] en segundos (music/loops.json)
+  overlays: [],      // [{ id, track }] musica disparada por sonidos de DOS
+  cutsceneSince: 0,
 };
 
+function available(name) {
+  return name !== null && !music.missing.has(name);
+}
+
 function wantedTrack() {
-  if (TITLE_ROOMS.has(ex.mm_current_room())) return 'titulo';
-  return KID_TRACK[ex.mm_var(0)] || null;
+  for (let i = music.overlays.length - 1; i >= 0; i--) {
+    if (available(music.overlays[i].track)) return music.overlays[i].track;
+  }
+  const room = ex.mm_current_room();
+  if (available(ROOM_TRACK[room] || null)) return ROOM_TRACK[room];
+  const ego = ex.mm_var(0);
+  const meanwhile = ex.mm_var(VAR_CURSORSTATE) === 200 && ex.mm_actor_room(ego) !== room;
+  if (!meanwhile) music.cutsceneSince = 0;
+  else if (music.cutsceneSince === 0) music.cutsceneSince = performance.now();
+  if (meanwhile && performance.now() - music.cutsceneSince >= CUTSCENE_DELAY && available('edison')) {
+    return 'edison';
+  }
+  return KID_TRACK[ego] || null;
 }
 
 async function loadTrack(name) {
@@ -172,6 +224,7 @@ function fadeOutMusic() {
   if (music.node === null) return;
   const { node, gain } = music;
   const t = audio.currentTime;
+  node.onended = null;
   gain.gain.cancelScheduledValues(t);
   gain.gain.setValueAtTime(gain.gain.value, t);
   gain.gain.linearRampToValueAtTime(0, t + MUSIC_FADE);
@@ -182,7 +235,11 @@ function fadeOutMusic() {
 
 async function startTrack(name) {
   const buffer = await loadTrack(name);
-  if (music.want !== name || buffer === null || muted) return;
+  if (music.want !== name || muted) return;
+  if (buffer === null) {
+    music.playing = null;   // sin fichero: que se reevalue la prioridad
+    return;
+  }
   const t = audio.currentTime;
   const gain = audio.createGain();
   gain.gain.setValueAtTime(0, t);
@@ -190,25 +247,32 @@ async function startTrack(name) {
   gain.connect(audio.destination);
   const src = audio.createBufferSource();
   src.buffer = buffer;
-  src.loop = true;
   const loop = music.loops[name];
   if (loop) {
+    src.loop = true;
     src.loopStart = loop[0];
-    src.loopEnd = loop[1] || buffer.duration;
+    src.loopEnd = loop[1];
+  } else {
+    // Pista de una sola vez: al acabar deja de mandar la musica que la disparo.
+    src.onended = () => {
+      if (music.node !== src) return;
+      music.node = null;
+      music.overlays = music.overlays.filter((o) => o.track !== name);
+    };
   }
   src.connect(gain);
   src.start();
   music.node = src;
   music.gain = gain;
-  for (const id of DOS_MUSIC) stopSound(id);
 }
 
-// Se llama cada frame: cambia de tema cuando cambia la sala o el chaval.
+// Se llama cada frame: cambia de pista cuando cambia el estado del juego.
 function updateMusic() {
   if (audio === null || muted) return;
   const want = wantedTrack();
-  if (want === music.want) return;
+  if (want === music.want && (music.playing === want || !available(want))) return;
   music.want = want;
+  music.playing = want;
   fadeOutMusic();
   if (want !== null) startTrack(want);
 }
@@ -216,11 +280,27 @@ function updateMusic() {
 function stopMusic() {
   if (audio !== null) fadeOutMusic();
   music.want = null;
+  music.playing = null;
 }
 
-// La musica de DOS calla mientras haya una pista de NES para ese momento.
-function replacedByNes(id) {
-  return DOS_MUSIC.has(id) && music.want !== null && !music.missing.has(music.want);
+// Eventos de sonido del motor. Devuelve true si la musica de NES sustituye
+// al sonido de DOS y este no debe reproducirse.
+function musicSoundEvent(type, id) {
+  if (type === 3) {
+    music.overlays = music.overlays.filter((o) => !music.loops[o.track]);
+    return false;
+  }
+  if (type === 2) {
+    music.overlays = music.overlays.filter((o) => o.id !== id || !music.loops[o.track]);
+    return false;
+  }
+  if (DOS_INTRO_MUSIC.has(id) && available(ROOM_TRACK[ex.mm_current_room()] || null)) return true;
+  const track = soundTrack(id, ex.mm_current_room());
+  if (!available(track)) return false;
+  music.overlays = music.overlays.filter((o) => o.id !== id);
+  music.overlays.push({ id, track });
+  if (music.playing === track) music.playing = null;   // relanzar si se repite
+  return true;
 }
 
 async function loadMusicLoops() {
@@ -233,7 +313,6 @@ async function loadMusicLoops() {
 function playSound(id) {
   stopSound(id);
   if (muted || !ensureAudio()) return;
-  if (replacedByNes(id)) return;
   if ((ex.mm_sound_info(id) & 2) !== 0) {
     startStream(id);
     return;
@@ -257,7 +336,8 @@ function drainSoundEvents() {
   for (let i = 0; i + 2 < ev.length; i += 3) {
     const type = ev[i];
     const id = ev[i + 1] | (ev[i + 2] << 8);
-    if (type === 1) playSound(id);
+    const replaced = musicSoundEvent(type, id);
+    if (type === 1) { if (!replaced) playSound(id); }
     else if (type === 2) stopSound(id);
     else if (type === 3) stopAllSounds();
   }

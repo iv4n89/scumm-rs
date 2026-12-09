@@ -19,6 +19,10 @@ let ex = null;
 let audio = null;
 let muted = false;
 const playing = new Map();   // id de sonido -> AudioBufferSourceNode
+// Sonidos en bucle: se generan en continuo y se encadenan trozos.
+const streams = new Map();   // id -> { next: tiempo de audio, nodes: Set }
+const STREAM_CHUNK = 4096;
+const STREAM_AHEAD = 0.5;    // segundos generados por delante
 const slotLen = new Array(NUM_SLOTS).fill(0);
 
 function lflName(n) {
@@ -56,7 +60,55 @@ function ensureAudio() {
   return true;
 }
 
+function pcmToBuffer(n) {
+  const pcm = new Int16Array(ex.memory.buffer, ex.mm_sound_pcm_ptr(), n);
+  const buffer = audio.createBuffer(1, n, SAMPLE_RATE);
+  const ch = buffer.getChannelData(0);
+  for (let i = 0; i < n; i++) ch[i] = pcm[i] / 32768;
+  return buffer;
+}
+
+function stopStream(id) {
+  const s = streams.get(id);
+  if (!s) return;
+  for (const node of s.nodes) {
+    try { node.stop(); } catch (_) { /* ya parado */ }
+  }
+  streams.delete(id);
+  ex.mm_sound_stream_close(id);
+}
+
+function startStream(id) {
+  if (!ex.mm_sound_stream_open(id, SAMPLE_RATE)) return;
+  streams.set(id, { next: audio.currentTime + 0.05, nodes: new Set() });
+  pumpStreams();
+}
+
+// Encola trozos hasta tener STREAM_AHEAD segundos por delante.
+function pumpStreams() {
+  if (audio === null) return;
+  for (const [id, s] of Array.from(streams)) {
+    if (s.next < audio.currentTime) s.next = audio.currentTime + 0.05;
+    while (s.next < audio.currentTime + STREAM_AHEAD) {
+      const n = ex.mm_sound_stream_read(id, STREAM_CHUNK);
+      if (!n) {
+        streams.delete(id);
+        ex.mm_sound_stream_close(id);
+        break;
+      }
+      const src = audio.createBufferSource();
+      src.buffer = pcmToBuffer(n);
+      src.connect(audio.destination);
+      src.start(s.next);
+      s.next += n / SAMPLE_RATE;
+      s.nodes.add(src);
+      src.onended = () => s.nodes.delete(src);
+    }
+  }
+}
+
 function stopSound(id) {
+  stopStream(id);
   const src = playing.get(id);
   if (src) {
     try { src.stop(); } catch (_) { /* ya parado */ }
@@ -66,20 +118,20 @@ function stopSound(id) {
 
 function stopAllSounds() {
   for (const id of Array.from(playing.keys())) stopSound(id);
+  for (const id of Array.from(streams.keys())) stopStream(id);
 }
 
 function playSound(id) {
   stopSound(id);
   if (muted || !ensureAudio()) return;
+  if ((ex.mm_sound_info(id) & 2) !== 0) {
+    startStream(id);
+    return;
+  }
   const n = ex.mm_render_sound(id, SAMPLE_RATE);
   if (!n) return;
-  const pcm = new Int16Array(ex.memory.buffer, ex.mm_sound_pcm_ptr(), n).slice();
-  const buffer = audio.createBuffer(1, n, SAMPLE_RATE);
-  const ch = buffer.getChannelData(0);
-  for (let i = 0; i < n; i++) ch[i] = pcm[i] / 32768;
   const src = audio.createBufferSource();
-  src.buffer = buffer;
-  src.loop = (ex.mm_sound_info(id) & 2) !== 0;
+  src.buffer = pcmToBuffer(n);
   src.connect(audio.destination);
   src.start();
   playing.set(id, src);
@@ -87,9 +139,11 @@ function playSound(id) {
 }
 
 function drainSoundEvents() {
+  // mm_sound_events() recoge la cola; solo despues la longitud es la buena.
+  const ptr = ex.mm_sound_events();
   const len = ex.mm_sound_events_len();
   if (!len) return;
-  const ev = new Uint8Array(ex.memory.buffer, ex.mm_sound_events(), len).slice();
+  const ev = new Uint8Array(ex.memory.buffer, ptr, len).slice();
   for (let i = 0; i + 2 < ev.length; i += 3) {
     const type = ev[i];
     const id = ev[i + 1] | (ev[i + 2] << 8);
@@ -210,6 +264,7 @@ async function boot() {
     if (debt > tickMs * 5) debt = 0;   // tras una pausa larga no se acelera
 
     drainSoundEvents();
+    pumpStreams();
 
     const ptr = ex.mm_render();
     // La memoria puede crecer entre frames: hay que rehacer la vista.
@@ -252,14 +307,14 @@ function installInput() {
       ex.mm_mouse_down(x, y, button);
       return;
     }
-    // En tactil, una pulsacion larga hace de boton derecho.
+    // En tactil el clic se hace al soltar; una pulsacion larga hace de
+    // boton derecho.
     longPress = false;
     pressTimer = setTimeout(() => {
       longPress = true;
       ex.mm_mouse_down(x, y, 2);
       ex.mm_mouse_up(x, y, 2);
     }, 500);
-    ex.mm_mouse_down(x, y, 1);
   });
 
   function release(e) {
@@ -271,17 +326,34 @@ function installInput() {
     if (e.pointerType === 'mouse') {
       ex.mm_mouse_up(x, y, e.button === 2 ? 2 : 1);
     } else if (!longPress) {
+      ex.mm_mouse_move(x, y);
+      ex.mm_mouse_down(x, y, 1);
       ex.mm_mouse_up(x, y, 1);
     }
   }
 
   canvas.addEventListener('pointerup', release);
-  canvas.addEventListener('pointercancel', (e) => {
+  canvas.addEventListener('pointercancel', () => {
     if (pressTimer !== null) {
       clearTimeout(pressTimer);
       pressTimer = null;
     }
-    ex.mm_mouse_up(...toLogical(e), 1);
+    longPress = true;
+  });
+
+  // Teclado: ESC salta escenas; el resto se pasa como ASCII.
+  window.addEventListener('keydown', (e) => {
+    if (e.ctrlKey || e.metaKey || e.altKey) return;
+    if (e.target instanceof HTMLInputElement) return;
+    let code = 0;
+    if (e.key === 'Escape') code = 27;
+    else if (e.key === 'Enter') code = 13;
+    else if (e.key === ' ') code = 32;
+    else if (e.key.length === 1) code = e.key.charCodeAt(0);
+    if (code === 0 || code >= 0x200) return;
+    e.preventDefault();
+    ensureAudio();
+    ex.mm_key(code);
   });
 }
 

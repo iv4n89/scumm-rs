@@ -18,7 +18,7 @@
   #wrap { flex: 1 1 auto; min-height: 0; display: flex; align-items: center;
           justify-content: center; }
   canvas { image-rendering: pixelated; image-rendering: crisp-edges;
-           width: 100%; height: 100%; object-fit: contain; touch-action: none;
+           width: 100%; height: 100%; touch-action: none;
            -webkit-user-select: none; user-select: none; }
 </style>
 </head>
@@ -34,9 +34,12 @@
   <button id="btn-rewind" title="Volver unos segundos atrás (tecla Retroceso); pulsa varias veces para ir más atrás">⟲ Atrás</button>
   <button id="btn-mute" title="Silenciar todo">Sonido: sí</button>
   <button id="btn-music" title="Activar o quitar solo la música">Música: sí</button>
+  <button id="btn-crt" title="Efecto de monitor de tubo: curvatura, líneas y fósforo">CRT: no</button>
+  <button id="btn-aspect" title="Proporción: 16:10 (píxeles cuadrados) o 4:3 (como en un monitor de la época)">16:10</button>
   <span id="msg">cargando…</span>
 </div>
 <div id="wrap"><canvas id="screen" width="320" height="200"></canvas></div>
+<script src="crt.js"></script>
 <script src="main.js"></script>
 </body>
 </html>

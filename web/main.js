@@ -10,7 +10,7 @@ const NUM_SLOTS = 100;
 const SLOT_KEY = (n) => 'mmv2-slot-' + n;
 
 const canvas = document.getElementById('screen');
-const ctx = canvas.getContext('2d');
+const view = createView(canvas);   // crt.js
 const msg = document.getElementById('msg');
 const slotInput = document.getElementById('slot');
 const btnMute = document.getElementById('btn-mute');
@@ -38,16 +38,7 @@ function setMsg(text) {
 // --- coordenadas logicas -------------------------------------------------
 
 function toLogical(e) {
-  const r = canvas.getBoundingClientRect();
-  const scale = Math.min(r.width / SCREEN_W, r.height / SCREEN_H) || 1;
-  const offX = r.left + (r.width - SCREEN_W * scale) / 2;
-  const offY = r.top + (r.height - SCREEN_H * scale) / 2;
-  const x = Math.round((e.clientX - offX) / scale);
-  const y = Math.round((e.clientY - offY) / scale);
-  return [
-    Math.max(0, Math.min(SCREEN_W - 1, x)),
-    Math.max(0, Math.min(SCREEN_H - 1, y)),
-  ];
+  return view.toLogical(e.clientX, e.clientY);
 }
 
 // --- sonido ---------------------------------------------------------------
@@ -461,7 +452,6 @@ async function boot() {
   const resumed = debugRoom === null && ex.mm_slot_len(AUTOSAVE_SLOT) > 0
     && ex.mm_load_state(AUTOSAVE_SLOT) === 0;
 
-  const image = ctx.createImageData(SCREEN_W, SCREEN_H);
   const tickMs = 1000 / (Number(params.get('fps')) || TICKS_PER_SECOND);
   let last = performance.now();
   let debt = 0;
@@ -489,8 +479,7 @@ async function boot() {
 
     const ptr = ex.mm_render();
     // La memoria puede crecer entre frames: hay que rehacer la vista.
-    image.data.set(new Uint8ClampedArray(ex.memory.buffer, ptr, SCREEN_W * SCREEN_H * 4));
-    ctx.putImageData(image, 0, 0);
+    view.draw(new Uint8Array(ex.memory.buffer, ptr, SCREEN_W * SCREEN_H * 4));
 
     if (now >= syncAt) {
       syncSlots();
@@ -621,7 +610,32 @@ function releaseHints() {
 window.addEventListener('keyup', (e) => { if (e.key === 'Shift') releaseHints(); });
 window.addEventListener('blur', releaseHints);
 
+// Opciones de imagen (crt.js), recordadas en el navegador.
+const CRT_KEY = 'mmv2-crt';
+const ASPECT_KEY = 'mmv2-4x3';
+
+function installViewOptions() {
+  const btnCrt = document.getElementById('btn-crt');
+  const btnAspect = document.getElementById('btn-aspect');
+  const state = {
+    crt: localStorage.getItem(CRT_KEY) === '1',
+    aspect43: localStorage.getItem(ASPECT_KEY) === '1',
+  };
+  const apply = () => {
+    view.setOptions(state);
+    btnCrt.textContent = state.crt ? 'CRT: sí' : 'CRT: no';
+    btnAspect.textContent = state.aspect43 ? '4:3' : '16:10';
+    localStorage.setItem(CRT_KEY, state.crt ? '1' : '0');
+    localStorage.setItem(ASPECT_KEY, state.aspect43 ? '1' : '0');
+  };
+  if (!view.hasCrt) btnCrt.hidden = true;
+  btnCrt.addEventListener('click', () => { state.crt = !state.crt; apply(); });
+  btnAspect.addEventListener('click', () => { state.aspect43 = !state.aspect43; apply(); });
+  apply();
+}
+
 function installUi() {
+  installViewOptions();
   const btnRewind = document.getElementById('btn-rewind');
   btnRewind.addEventListener('click', rewind);
   setInterval(() => {

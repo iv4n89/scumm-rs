@@ -32,6 +32,9 @@ const LINE_H: i32 = 9;
 /// Teclas propias de la interfaz (ademas de ASCII, ESC = 27 y F1 = 315).
 pub const UI_KEY_UP: u16 = 1;
 pub const UI_KEY_DOWN: u16 = 2;
+pub const UI_KEY_LEFT: u16 = 3;
+pub const UI_KEY_RIGHT: u16 = 4;
+const KEY_BACKSPACE: u16 = 8;
 const KEY_ENTER: u16 = 13;
 const KEY_ESC: u16 = 27;
 const KEY_F1: u16 = 315;
@@ -74,6 +77,8 @@ pub enum Overlay {
     Menu,
     Help,
     Kids,
+    /// Deslizador de la maquina del tiempo (rewind.rs).
+    Rewind,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -113,6 +118,8 @@ pub struct Ui {
     sel: usize,
     /// "Nueva partida" pide una segunda pulsacion.
     confirm_new: bool,
+    /// Arrastrando el deslizador de retroceso.
+    dragging: bool,
     options: [bool; 6],
     actions: VecDeque<UiAction>,
     toast: Option<(Vec<u8>, u32)>,
@@ -161,16 +168,12 @@ impl Engine {
 
     fn menu_items(&self) -> Vec<(Item, Vec<u8>, bool)> {
         let ui = &self.ui;
-        let age = self.rewind.next_age_secs();
         let mut v: Vec<(Item, Vec<u8>, bool)> = vec![(Item::Continue, b"Continuar".to_vec(), true)];
         if self.cutscene_skippable() {
             v.push((Item::SkipScene, b"Saltar escena".to_vec(), true));
         }
         v.push((Item::SaveLoad, b"Guardar o cargar".to_vec(), true));
-        v.push(match age {
-            Some(s) => (Item::Rewind, format!("Volver atras ({s} s)").into_bytes(), true),
-            None => (Item::Rewind, b"Volver atras".to_vec(), false),
-        });
+        v.push((Item::Rewind, b"Volver atras".to_vec(), self.rewind.can_rewind()));
         v.push((Item::Kids, b"Chavales".to_vec(), true));
         v.push((
             Item::FastForward,
@@ -227,14 +230,7 @@ impl Engine {
                 close(self);
                 self.key_down(KEY_F5);
             }
-            Item::Rewind => {
-                close(self);
-                let msg = match self.rewind() {
-                    Some(secs) => format!("Has vuelto {secs} s atras"),
-                    None => "No hay nada a lo que volver".to_string(),
-                };
-                self.toast(msg.as_bytes());
-            }
+            Item::Rewind => self.start_rewind(),
             Item::Kids => self.open(Overlay::Kids),
             Item::Help => self.open(Overlay::Help),
             Item::FastForward => self.ui.actions.push_back(UiAction::ToggleFastForward),
@@ -260,10 +256,110 @@ impl Engine {
         }
     }
 
+    // --- deslizador de retroceso -------------------------------------------
+
+    /// Abre el deslizador (o avisa si no hay adonde volver).
+    fn start_rewind(&mut self) {
+        if self.rewind_open() {
+            self.open(Overlay::Rewind);
+            self.ui.dragging = false;
+        } else {
+            self.ui.overlay = Overlay::None;
+            self.toast(b"No hay nada a lo que volver");
+        }
+    }
+
+    fn finish_rewind(&mut self, keep: bool) {
+        self.ui.overlay = Overlay::None;
+        self.ui.dragging = false;
+        if keep {
+            let secs = self.rewind_commit();
+            if secs > 0 {
+                self.toast(format!("Has vuelto {secs} s atras").as_bytes());
+            }
+        } else {
+            self.rewind_cancel();
+        }
+    }
+
+    /// Recuadro, pista (x0, x1, y), botones Cancelar y Volver.
+    fn rewind_layout(&self) -> (Rect, (i32, i32, i32), Rect, Rect) {
+        // Encima de los verbos (no hacen falta mientras se elige), para que
+        // la sala se vea entera.
+        let (w, h) = (SCREEN_W as i32, 56);
+        let left = 0;
+        let top = self.layout.height - h;
+        let frame = Rect { left, top, right: left + w, bottom: top + h };
+        let track = (left + 24, left + w - 24, top + 19);
+        let by = top + h - 15;
+        let cancel = Rect { left: left + 16, top: by, right: left + w / 2 - 8, bottom: by + 12 };
+        let ok = Rect { left: left + w / 2 + 8, top: by, right: left + w - 16, bottom: by + 12 };
+        (frame, track, cancel, ok)
+    }
+
+    /// Posicion del deslizador (0 = ahora) mas cercana a x.
+    fn rewind_pos_at(&self, x: i32) -> usize {
+        let n = self.rewind.points().len() as i32;
+        let (_, (x0, x1, _), _, _) = self.rewind_layout();
+        if n == 0 {
+            return 0;
+        }
+        let step = (x1 - x0) as f32 / n as f32;
+        ((x1 - x.clamp(x0, x1)) as f32 / step).round() as usize
+    }
+
+    fn rewind_step(&mut self, delta: i32) {
+        let n = self.rewind.points().len() as i32;
+        let cur = self.rewind.scrub_pos().unwrap_or(0) as i32;
+        self.rewind_preview((cur + delta).clamp(0, n) as usize);
+    }
+
+    fn draw_rewind(&self, screen: &mut Surface) {
+        let (frame, (x0, x1, ty), cancel, ok) = self.rewind_layout();
+        Self::draw_frame(screen, frame);
+        let points = self.rewind.points();
+        let pos = self.rewind.scrub_pos().unwrap_or(0);
+        let label = if pos == 0 { "ahora".to_string() } else { format!("hace {} s", points[pos - 1].1) };
+        let title: &[u8] = b"Volver atras: ";
+        let tw = self.text_width(title) + self.text_width(label.as_bytes());
+        let tx = frame.left + (frame.right - frame.left - tw) / 2;
+        self.text(screen, tx, frame.top + 3, title, LIGHT_MAGENTA);
+        self.text(screen, tx + self.text_width(title), frame.top + 3, label.as_bytes(), YELLOW);
+        // Pista: a la izquierda lo mas antiguo, a la derecha ahora.
+        for x in x0..=x1 {
+            screen.put(x, ty, GRAY);
+        }
+        let n = points.len().max(1) as i32;
+        let at = |k: i32| x1 - (k * (x1 - x0)) / n;
+        for k in 0..=points.len() as i32 {
+            screen.put(at(k), ty - 1, GRAY);
+            screen.put(at(k), ty + 1, GRAY);
+        }
+        let kx = at(pos as i32);
+        for y in ty - 4..=ty + 4 {
+            for x in kx - 2..=kx + 2 {
+                screen.put(x, y, YELLOW);
+            }
+        }
+        let oldest = points.last().map_or(0, |p| p.1);
+        self.text(screen, x0 - 8, ty + 6, format!("-{oldest} s").as_bytes(), DARK_GRAY);
+        let now: &[u8] = b"ahora";
+        self.text(screen, x1 + 8 - self.text_width(now), ty + 6, now, DARK_GRAY);
+        for (r, t, c) in [(cancel, &b"Cancelar"[..], GREEN), (ok, &b"Volver aqui"[..], if pos > 0 { YELLOW } else { DARK_GRAY })] {
+            Self::draw_frame(screen, r);
+            let x = r.left + (r.right - r.left - self.text_width(t)) / 2;
+            self.text(screen, x, r.top + 2, t, c);
+        }
+    }
+
     // --- entrada ------------------------------------------------------------
 
     /// Movimiento del raton con la interfaz abierta.
     pub fn ui_mouse_move(&mut self, x: i32, y: i32) {
+        if self.ui.overlay == Overlay::Rewind && self.ui.dragging {
+            let pos = self.rewind_pos_at(x);
+            self.rewind_preview(pos);
+        }
         if self.ui.overlay == Overlay::Menu {
             let items = self.menu_items();
             let (_, rows) = self.menu_layout(&items);
@@ -274,6 +370,11 @@ impl Engine {
                 self.ui.sel = i;
             }
         }
+    }
+
+    /// Boton soltado con la interfaz abierta.
+    pub fn ui_mouse_up(&mut self) {
+        self.ui.dragging = false;
     }
 
     /// Clic. Devuelve true si lo ha consumido la interfaz.
@@ -311,6 +412,21 @@ impl Engine {
                 self.ui.overlay = Overlay::None;
                 true
             }
+            Overlay::Rewind => {
+                let (frame, (x0, x1, ty), cancel, ok) = self.rewind_layout();
+                if cancel.contains(x, y) {
+                    self.finish_rewind(false);
+                } else if ok.contains(x, y) {
+                    self.finish_rewind(true);
+                } else if x >= x0 - 12 && x <= x1 + 12 && (y - ty).abs() <= 12 {
+                    self.ui.dragging = true;
+                    let pos = self.rewind_pos_at(x);
+                    self.rewind_preview(pos);
+                } else if !frame.contains(x, y) {
+                    self.finish_rewind(false);
+                }
+                true
+            }
         }
     }
 
@@ -320,6 +436,10 @@ impl Engine {
             Overlay::None => {
                 if code == KEY_F1 {
                     self.open(Overlay::Help);
+                    return true;
+                }
+                if code == KEY_BACKSPACE {
+                    self.start_rewind();
                     return true;
                 }
                 // ESC salta la escena si se puede; si no, abre el menu.
@@ -349,6 +469,16 @@ impl Engine {
                     }
                     KEY_ESC => self.ui.overlay = Overlay::None,
                     KEY_F1 => self.open(Overlay::Help),
+                    _ => {}
+                }
+                true
+            }
+            Overlay::Rewind => {
+                match code {
+                    UI_KEY_LEFT | KEY_BACKSPACE => self.rewind_step(1),
+                    UI_KEY_RIGHT => self.rewind_step(-1),
+                    KEY_ENTER | 32 => self.finish_rewind(true),
+                    KEY_ESC => self.finish_rewind(false),
                     _ => {}
                 }
                 true
@@ -394,11 +524,7 @@ impl Engine {
     fn quick_buttons(&self) -> Vec<(Rect, Vec<u8>, bool)> {
         let Some((top, bottom)) = self.layout.quickbar() else { return Vec::new() };
         let ff = self.ui.opt(UiOption::FastForward);
-        let back = match self.rewind.next_age_secs() {
-            Some(s) => format!("Atras {s} s"),
-            None => "Atras".to_string(),
-        };
-        let labels = [("Menu".to_string(), false), (back, false), ("Rapido x4".to_string(), ff)];
+        let labels = [("Menu".to_string(), false), ("Atras".to_string(), false), ("Rapido x4".to_string(), ff)];
         let w = SCREEN_W as i32 / labels.len() as i32;
         labels
             .into_iter()
@@ -413,13 +539,7 @@ impl Engine {
     fn quick_press(&mut self, i: usize) {
         match i {
             0 => self.open(Overlay::Menu),
-            1 => {
-                let msg = match self.rewind() {
-                    Some(secs) => format!("Has vuelto {secs} s atras"),
-                    None => "No hay nada a lo que volver".to_string(),
-                };
-                self.toast(msg.as_bytes());
-            }
+            1 => self.start_rewind(),
             _ => self.ui.actions.push_back(UiAction::ToggleFastForward),
         }
     }
@@ -444,6 +564,7 @@ impl Engine {
                 let lines = self.kids_lines();
                 self.draw_text_panel(screen, b"CHAVALES", &lines);
             }
+            Overlay::Rewind => self.draw_rewind(screen),
         }
         if let Some((text, left)) = self.ui.toast.take() {
             if self.ui.overlay == Overlay::None {

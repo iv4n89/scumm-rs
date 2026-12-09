@@ -268,6 +268,10 @@ pub extern "C" fn mm_mouse_down(x: i32, y: i32, button: u32) {
 pub extern "C" fn mm_mouse_up(x: i32, y: i32, button: u32) {
     ENGINE.with(|e| {
         let mut e = e.borrow_mut();
+        if e.ui_open() {
+            e.ui_mouse_up();
+            return;
+        }
         if let Some(y) = e.layout.to_virtual(y) {
             e.mouse_up(x, y, button);
         }
@@ -423,19 +427,6 @@ pub extern "C" fn mm_sound_info(id: i32) -> u32 {
 #[no_mangle]
 pub extern "C" fn mm_sounds_running() -> usize {
     ENGINE.with(|e| e.borrow().sounds_running.len())
-}
-
-/// Maquina del tiempo: retrocede a la instantanea anterior. Devuelve los
-/// segundos retrocedidos o -1 si no hay ninguna.
-#[no_mangle]
-pub extern "C" fn mm_rewind() -> i32 {
-    ENGINE.with(|e| e.borrow_mut().rewind().map(|s| s as i32).unwrap_or(-1))
-}
-
-/// Segundos que retrocederia mm_rewind ahora, o -1 si no hay adonde ir.
-#[no_mangle]
-pub extern "C" fn mm_rewind_age() -> i32 {
-    ENGINE.with(|e| e.borrow().rewind.next_age_secs().map(|s| s as i32).unwrap_or(-1))
 }
 
 /// Tab (dir 1) / Mayus+Tab (dir -1): siguiente objetivo en pantalla.

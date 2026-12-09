@@ -220,6 +220,13 @@ impl WalkBoxes {
         Ok(WalkBoxes { boxes, matrix })
     }
 
+    /// ScummEngine::setBoxFlags (o3_setBoxFlags).
+    pub fn set_box_flags(&mut self, i: usize, flags: u8) {
+        if let Some(b) = self.boxes.get_mut(i) {
+            b.flags = flags;
+        }
+    }
+
     /// getNumBoxes (boxes.cpp:447): el primer byte del recurso de cajas.
     pub fn num_boxes(&self) -> usize {
         self.boxes.len()

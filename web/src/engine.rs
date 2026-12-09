@@ -154,6 +154,8 @@ pub struct Engine {
     pub dead_ends: crate::deadends::DeadEnds,
     /// Menu, ayuda, panel de chavales y avisos (menu.rs).
     pub ui: crate::menu::Ui,
+    /// Reparto de la pantalla (layout.rs).
+    pub layout: crate::layout::Layout,
 
     // --- estado añadido para el interprete de guiones -------------------
     pub rng: crate::support::Rng,
@@ -267,6 +269,7 @@ impl Engine {
             key_hints: false,
             dead_ends: Default::default(),
             ui: Default::default(),
+            layout: Default::default(),
             rng: crate::support::Rng::new(),
             resource_mapper: [0; 128],
             room_palette: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15],

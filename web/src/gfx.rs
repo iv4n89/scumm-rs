@@ -24,14 +24,23 @@ pub const EGA: [(u8, u8, u8); 16] = [
     (0xFF, 0xFF, 0xFF),
 ];
 
-/// Framebuffer RGBA de 320x200.
+/// Framebuffer RGBA de 320 de ancho; 200 de alto salvo en pantalla alta
+/// (layout.rs).
 pub struct Framebuffer {
     pub rgba: Vec<u8>,
+    pub h: usize,
 }
 
 impl Framebuffer {
     pub fn new() -> Self {
-        Framebuffer { rgba: vec![0u8; SCREEN_W * SCREEN_H * 4] }
+        Framebuffer { rgba: vec![0u8; SCREEN_W * SCREEN_H * 4], h: SCREEN_H }
+    }
+
+    pub fn resize(&mut self, h: usize) {
+        if h != self.h {
+            self.h = h;
+            self.rgba = vec![0u8; SCREEN_W * h * 4];
+        }
     }
 
     pub fn clear(&mut self, color: u8) {
@@ -45,7 +54,7 @@ impl Framebuffer {
     }
 
     pub fn put(&mut self, x: usize, y: usize, color: u8) {
-        if x >= SCREEN_W || y >= SCREEN_H {
+        if x >= SCREEN_W || y >= self.h {
             return;
         }
         let (r, g, b) = EGA[(color & 0x0F) as usize];

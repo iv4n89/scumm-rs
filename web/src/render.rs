@@ -11,9 +11,9 @@ use charset::{Font, Surface, TRANSPARENT};
 use crate::engine::{
     Engine, NUM_VERBS, USERSTATE_IFACE_INVENTORY, USERSTATE_IFACE_SENTENCE, USERSTATE_IFACE_VERBS,
 };
-use crate::gfx::{SCREEN_H, SCREEN_W};
+use crate::gfx::SCREEN_W;
 use crate::object::K_OBJECT_STATE_INTRINSIC;
-use crate::input::{K_INVENTORY_DOWN_ARROW, K_INVENTORY_UP_ARROW, MAIN_TOP, MOUSE_OVER_BOXES, VERB_TOP};
+use crate::input::{MAIN_TOP, VERB_TOP};
 use crate::vars;
 
 /// LIGHTMODE_room_lights_on.
@@ -43,7 +43,7 @@ const PAUSE_MSG: &[u8] = b"Pausa. Pulsa ESPACIO para seguir.";
 impl Engine {
     /// Dibuja el frame completo en `self.fb` (320x200 RGBA).
     pub fn render_full(&mut self) {
-        let mut screen = Surface::new(SCREEN_W as i32, SCREEN_H as i32);
+        let mut screen = Surface::new(SCREEN_W as i32, self.layout.virtual_height());
         screen.data.fill(0);
         self.draw_room(&mut screen);
         self.draw_verb_screen(&mut screen);
@@ -67,10 +67,15 @@ impl Engine {
             let x = ((SCREEN_W as i32 - w) / 2).max(0);
             self.draw_ui_string(&font, &mut screen, x, 0, msg, 14);
         }
-        self.draw_ui(&mut screen);
-        for y in 0..SCREEN_H {
+        // Pantalla final (layout.rs): la interfaz propia se dibuja ya encima.
+        let mut out = Surface::new(SCREEN_W as i32, self.layout.height);
+        out.data.fill(0);
+        self.layout.compose(&screen, &mut out);
+        self.draw_ui(&mut out);
+        self.fb.resize(out.h as usize);
+        for y in 0..out.h as usize {
             for x in 0..SCREEN_W {
-                let c = screen.data[y * SCREEN_W + x];
+                let c = out.data[y * SCREEN_W + x];
                 self.fb.put(x, y, c);
             }
         }
@@ -276,8 +281,7 @@ impl Engine {
     }
 
     /// Recolorea `color` -> `hicolor` dentro de una caja (checkV2MouseOver).
-    fn highlight_box(screen: &mut Surface, b: usize) {
-        let bx = MOUSE_OVER_BOXES[b];
+    fn highlight_box(screen: &mut Surface, bx: crate::input::MouseOverBox) {
         for y in bx.top..bx.bottom {
             for x in bx.left..bx.right {
                 let (sx, sy) = (x, y + VERB_TOP);
@@ -320,27 +324,29 @@ impl Engine {
         if self.user_state & USERSTATE_IFACE_INVENTORY != 0 {
             let ego = self.vars.read(vars::VAR_EGO) as u8;
             let count = self.objs.get_inventory_count(ego);
-            let visible = (count - self.inventory_offset).clamp(0, 4);
+            let slots = self.inv_slots();
+            let boxes = self.mouse_boxes();
+            let visible = (count - self.inventory_offset).clamp(0, slots);
             for i in 0..visible as usize {
                 let obj = self.objs.find_inventory(ego, i as i32 + 1 + self.inventory_offset);
                 if obj == 0 {
                     break;
                 }
-                let b = MOUSE_OVER_BOXES[i];
+                let b = boxes[i];
                 let mut name = self.get_obj_or_actor_name(obj);
                 name.truncate(INV_MAX_CHARS);
                 self.draw_ui_string(&font, screen, b.left, b.top + VERB_TOP, &name, b.color);
             }
             if self.inventory_offset > 0 {
-                let b = MOUSE_OVER_BOXES[K_INVENTORY_UP_ARROW];
+                let b = boxes[self.inv_up()];
                 self.draw_ui_string(&font, screen, b.left, b.top + VERB_TOP, b" \x01\x02", b.color);
             }
-            if self.inventory_offset + 4 < count {
-                let b = MOUSE_OVER_BOXES[K_INVENTORY_DOWN_ARROW];
+            if self.inventory_offset + slots < count {
+                let b = boxes[self.inv_down()];
                 self.draw_ui_string(&font, screen, b.left, b.top + VERB_TOP, b" \x03\x04", b.color);
             }
             if let Some(b) = self.mouse_over_box() {
-                Self::highlight_box(screen, b);
+                Self::highlight_box(screen, boxes[b]);
             }
         }
     }

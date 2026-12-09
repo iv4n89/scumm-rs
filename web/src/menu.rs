@@ -14,7 +14,7 @@ use std::collections::VecDeque;
 use charset::Surface;
 
 use crate::engine::Engine;
-use crate::gfx::{SCREEN_H, SCREEN_W};
+use crate::gfx::SCREEN_W;
 use crate::input::VERB_TOP;
 use crate::vars;
 
@@ -202,7 +202,7 @@ impl Engine {
             + 24;
         let h = items.len() as i32 * LINE_H + LINE_H + 12;
         let left = (SCREEN_W as i32 - w) / 2;
-        let top = ((SCREEN_H as i32 - h) / 2).max(0);
+        let top = ((self.layout.height - h) / 2).max(0);
         let rows = (0..items.len() as i32)
             .map(|i| {
                 let y = top + 6 + LINE_H + i * LINE_H;
@@ -280,6 +280,10 @@ impl Engine {
     pub fn ui_mouse_down(&mut self, x: i32, y: i32) -> bool {
         match self.ui.overlay {
             Overlay::None => {
+                if let Some(i) = self.quick_buttons().iter().position(|(r, _, _)| r.contains(x, y)) {
+                    self.quick_press(i);
+                    return true;
+                }
                 if MENU_ICON.contains(x, y) {
                     self.open(Overlay::Menu);
                     return true;
@@ -364,6 +368,14 @@ impl Engine {
 
     /// Iconos de la linea de dialogo (debajo del texto del juego).
     pub fn draw_ui_icons(&self, screen: &mut Surface) {
+        // Si el texto del juego llega a la esquina, se quitan para no
+        // taparlo (siguen respondiendo al toque).
+        let busy = (0..10).any(|y| {
+            (HELP_ICON.left..SCREEN_W as i32).any(|x| self.text.surf.get(x, y) != charset::TRANSPARENT)
+        });
+        if busy {
+            return;
+        }
         // Menu: tres rayas.
         for row in [2, 5, 8] {
             for x in 306..314 {
@@ -376,8 +388,54 @@ impl Engine {
         }
     }
 
+    // --- barra rapida (pantalla alta) ---------------------------------------
+
+    /// Botones de la barra rapida: recuadro, texto y si esta activo.
+    fn quick_buttons(&self) -> Vec<(Rect, Vec<u8>, bool)> {
+        let Some((top, bottom)) = self.layout.quickbar() else { return Vec::new() };
+        let ff = self.ui.opt(UiOption::FastForward);
+        let back = match self.rewind.next_age_secs() {
+            Some(s) => format!("Atras {s} s"),
+            None => "Atras".to_string(),
+        };
+        let labels = [("Menu".to_string(), false), (back, false), ("Rapido x4".to_string(), ff)];
+        let w = SCREEN_W as i32 / labels.len() as i32;
+        labels
+            .into_iter()
+            .enumerate()
+            .map(|(i, (l, on))| {
+                let left = i as i32 * w;
+                (Rect { left, top, right: left + w, bottom }, l.into_bytes(), on)
+            })
+            .collect()
+    }
+
+    fn quick_press(&mut self, i: usize) {
+        match i {
+            0 => self.open(Overlay::Menu),
+            1 => {
+                let msg = match self.rewind() {
+                    Some(secs) => format!("Has vuelto {secs} s atras"),
+                    None => "No hay nada a lo que volver".to_string(),
+                };
+                self.toast(msg.as_bytes());
+            }
+            _ => self.ui.actions.push_back(UiAction::ToggleFastForward),
+        }
+    }
+
+    fn draw_quickbar(&self, screen: &mut Surface) {
+        for (r, label, on) in self.quick_buttons() {
+            let inner = Rect { left: r.left + 2, top: r.top + 1, right: r.right - 2, bottom: r.bottom - 1 };
+            Self::draw_frame(screen, inner);
+            let x = r.left + (r.right - r.left - self.text_width(&label)) / 2;
+            self.text(screen, x, r.top + 4, &label, if on { YELLOW } else { GREEN });
+        }
+    }
+
     /// Interfaz abierta y aviso breve, encima de todo.
     pub fn draw_ui(&mut self, screen: &mut Surface) {
+        self.draw_quickbar(screen);
         match self.ui.overlay {
             Overlay::None => {}
             Overlay::Menu => self.draw_menu(screen),
@@ -451,12 +509,8 @@ impl Engine {
             + 16;
         let w = w.min(SCREEN_W as i32);
         let h = (lines.len() as i32 + 2) * LINE_H + 10;
-        let r = Rect {
-            left: (SCREEN_W as i32 - w) / 2,
-            top: ((SCREEN_H as i32 - h) / 2).max(0),
-            right: (SCREEN_W as i32 - w) / 2 + w,
-            bottom: ((SCREEN_H as i32 - h) / 2).max(0) + h,
-        };
+        let top = ((self.layout.height - h) / 2).max(0);
+        let r = Rect { left: (SCREEN_W as i32 - w) / 2, top, right: (SCREEN_W as i32 - w) / 2 + w, bottom: top + h };
         Self::draw_frame(screen, r);
         let tx = r.left + (w - self.text_width(title)) / 2;
         self.text(screen, tx, r.top + 4, title, LIGHT_MAGENTA);

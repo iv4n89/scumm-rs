@@ -14,7 +14,7 @@ use charset::Surface;
 
 use crate::engine::Engine;
 use crate::gfx::SCREEN_W;
-use crate::input::{K_INVENTORY_DOWN_ARROW, K_INVENTORY_UP_ARROW, MAIN_TOP, MOUSE_OVER_BOXES, VERB_TOP};
+use crate::input::{MAIN_TOP, VERB_TOP};
 use crate::support::USERSTATE_IFACE_INVENTORY;
 use crate::vars;
 
@@ -203,12 +203,13 @@ impl Engine {
             }
         }
         if self.user_state & USERSTATE_IFACE_INVENTORY != 0 {
+            let boxes = self.mouse_boxes();
             for (i, &k) in INVENTORY_KEYS.iter().enumerate() {
-                let b = MOUSE_OVER_BOXES[i];
+                let b = boxes[i];
                 tiny_key(screen, b.left, b.top + VERB_TOP, k);
             }
-            for (b, k) in [(K_INVENTORY_UP_ARROW, b'u'), (K_INVENTORY_DOWN_ARROW, b'j')] {
-                let b = MOUSE_OVER_BOXES[b];
+            for (b, k) in [(self.inv_up(), b'u'), (self.inv_down(), b'j')] {
+                let b = boxes[b];
                 tiny_key(screen, b.left, b.top + VERB_TOP, k);
             }
         }

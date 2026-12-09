@@ -10,7 +10,7 @@
 //! VAR_CLICK_AREA / VAR_CLICK_VERB / VAR_CLICK_OBJECT y lo lanza.
 
 use crate::engine::{Engine, NUM_VERBS, USERSTATE_IFACE_INVENTORY};
-use crate::gfx::{SCREEN_H, SCREEN_W};
+use crate::gfx::SCREEN_W;
 use crate::script::NO_SCRIPT;
 use crate::vars;
 
@@ -81,10 +81,43 @@ pub const MOUSE_OVER_BOXES: [MouseOverBox; 7] = [
 impl Engine {
     // --- eventos desde JS --------------------------------------------------
 
-    /// Mueve el cursor (coordenadas de pantalla 320x200).
+    /// Mueve el cursor (coordenadas virtuales: 320x200 mas las filas de
+    /// inventario extra de la pantalla alta).
     pub fn mouse_move(&mut self, x: i32, y: i32) {
         self.mouse_x = x.clamp(0, SCREEN_W as i32 - 1);
-        self.mouse_y = y.clamp(0, SCREEN_H as i32 - 1);
+        self.mouse_y = y.clamp(0, self.layout.virtual_height() - 1);
+    }
+
+    /// Huecos de inventario a la vista (4 en el original; mas en pantalla
+    /// alta, ver layout.rs).
+    pub fn inv_slots(&self) -> i32 {
+        self.layout.inv_rows * 2
+    }
+
+    /// Cajas de initV2MouseOver ampliadas a `inv_rows` filas, en coordenadas
+    /// relativas a VERB_TOP: primero los huecos, luego flecha arriba, flecha
+    /// abajo y linea de frase (ver `inv_up`, `inv_down`).
+    pub fn mouse_boxes(&self) -> Vec<MouseOverBox> {
+        let rows = self.layout.inv_rows;
+        let mut v = Vec::with_capacity(rows as usize * 2 + 3);
+        for r in 0..rows {
+            let top = INVENTORY_AREA + 8 * r;
+            v.push(mbox(0, top, 144, top + 8, INV_COLOR));
+            v.push(mbox(176, top, 320, top + 8, INV_COLOR));
+        }
+        let last = INVENTORY_AREA + 8 * (rows - 1);
+        v.push(mbox(144, INVENTORY_AREA, 176, INVENTORY_AREA + 8, ARROW_COLOR));
+        v.push(mbox(144, last, 176, last + 8, ARROW_COLOR));
+        v.push(MOUSE_OVER_BOXES[K_SENTENCE_LINE]);
+        v
+    }
+
+    pub fn inv_up(&self) -> usize {
+        self.inv_slots() as usize
+    }
+
+    pub fn inv_down(&self) -> usize {
+        self.inv_slots() as usize + 1
     }
 
     /// Boton pulsado (1 = izquierdo, 2 = derecho).
@@ -224,16 +257,16 @@ impl Engine {
             return 0;
         }
         let count = self.objs.get_inventory_count(self.ego_owner());
-        if MOUSE_OVER_BOXES[K_INVENTORY_UP_ARROW].contains(x, y) {
+        let boxes = self.mouse_boxes();
+        let slots = self.inv_slots();
+        if boxes[self.inv_up()].contains(x, y) {
             if self.inventory_offset >= 2 {
                 self.inventory_offset -= 2;
             }
-        } else if MOUSE_OVER_BOXES[K_INVENTORY_DOWN_ARROW].contains(x, y)
-            && self.inventory_offset + 4 < count
-        {
+        } else if boxes[self.inv_down()].contains(x, y) && self.inventory_offset + slots < count {
             self.inventory_offset += 2;
         }
-        let Some(object) = (0..4).find(|&i| MOUSE_OVER_BOXES[i].contains(x, y)) else {
+        let Some(object) = (0..slots as usize).find(|&i| boxes[i].contains(x, y)) else {
             return 0;
         };
         self.objs
@@ -264,7 +297,7 @@ impl Engine {
                     return;
                 }
                 b'j' => {
-                    if self.inventory_offset + 4 < count {
+                    if self.inventory_offset + self.inv_slots() < count {
                         self.inventory_offset += 2;
                     }
                     return;
@@ -353,6 +386,6 @@ impl Engine {
             return None;
         }
         let (x, y) = (self.mouse_x, self.mouse_y - VERB_TOP);
-        MOUSE_OVER_BOXES.iter().position(|b| b.contains(x, y))
+        self.mouse_boxes().iter().position(|b| b.contains(x, y))
     }
 }

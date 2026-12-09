@@ -12,6 +12,7 @@ pub mod audio;
 pub mod deadends;
 pub mod engine;
 pub mod kids;
+pub mod layout;
 pub mod menu;
 pub mod hotspots;
 pub mod rewind;
@@ -31,7 +32,7 @@ pub mod vars;
 use std::cell::RefCell;
 
 use engine::Engine;
-use gfx::{SCREEN_H, SCREEN_W};
+use gfx::SCREEN_W;
 
 thread_local! {
     static ENGINE: RefCell<Engine> = RefCell::new(Engine::new());
@@ -103,7 +104,23 @@ pub extern "C" fn mm_screen_width() -> usize {
 
 #[no_mangle]
 pub extern "C" fn mm_screen_height() -> usize {
-    SCREEN_H
+    ENGINE.with(|e| e.borrow().layout.height as usize)
+}
+
+/// Alto de pantalla deseado (200 = 16:10; mas para pantallas altas, ver
+/// layout.rs). Devuelve el alto que se usara.
+#[no_mangle]
+pub extern "C" fn mm_set_screen_height(h: i32) -> i32 {
+    ENGINE.with(|e| {
+        let mut e = e.borrow_mut();
+        if e.layout.height != h {
+            e.layout = layout::Layout::new(h);
+            let my = e.mouse_y;
+            let mx = e.mouse_x;
+            e.mouse_move(mx, my);
+        }
+        e.layout.height
+    })
 }
 
 /// Anchura de la sala actual (para desplazar la camara).
@@ -225,6 +242,7 @@ pub extern "C" fn mm_mouse_move(x: i32, y: i32) {
             e.ui_mouse_move(x, y);
             return;
         }
+        let Some(y) = e.layout.to_virtual(y) else { return };
         // Un movimiento real del raton anula el objetivo elegido con Tab.
         e.hotspot = None;
         e.mouse_move(x, y);
@@ -236,7 +254,10 @@ pub extern "C" fn mm_mouse_move(x: i32, y: i32) {
 pub extern "C" fn mm_mouse_down(x: i32, y: i32, button: u32) {
     ENGINE.with(|e| {
         let mut e = e.borrow_mut();
-        if !e.ui_mouse_down(x, y) {
+        if e.ui_mouse_down(x, y) {
+            return;
+        }
+        if let Some(y) = e.layout.to_virtual(y) {
             e.mouse_down(x, y, button);
         }
     });
@@ -245,7 +266,12 @@ pub extern "C" fn mm_mouse_down(x: i32, y: i32, button: u32) {
 /// Boton soltado.
 #[no_mangle]
 pub extern "C" fn mm_mouse_up(x: i32, y: i32, button: u32) {
-    ENGINE.with(|e| e.borrow_mut().mouse_up(x, y, button));
+    ENGINE.with(|e| {
+        let mut e = e.borrow_mut();
+        if let Some(y) = e.layout.to_virtual(y) {
+            e.mouse_up(x, y, button);
+        }
+    });
 }
 
 /// 1 si el juego esta en pausa (barra espaciadora).

@@ -11,6 +11,7 @@ pub mod actors;
 pub mod audio;
 pub mod deadends;
 pub mod engine;
+pub mod kids;
 pub mod hotspots;
 pub mod rewind;
 pub mod gfx;
@@ -417,4 +418,24 @@ pub extern "C" fn mm_key_hints(on: u32) {
 #[no_mangle]
 pub extern "C" fn mm_dead_end() -> i32 {
     ENGINE.with(|e| e.borrow_mut().take_dead_end().map_or(-1, |i| i as i32))
+}
+
+thread_local! {
+    static REPORT: RefCell<Vec<u8>> = const { RefCell::new(Vec::new()) };
+}
+
+/// Prepara el informe de los chavales (kids.rs) y devuelve su longitud;
+/// el texto se lee en `mm_report_ptr`.
+#[no_mangle]
+pub extern "C" fn mm_kids_report() -> usize {
+    let r = ENGINE.with(|e| e.borrow().kids_report());
+    REPORT.with(|b| {
+        *b.borrow_mut() = r;
+        b.borrow().len()
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn mm_report_ptr() -> *const u8 {
+    REPORT.with(|b| b.borrow().as_ptr())
 }

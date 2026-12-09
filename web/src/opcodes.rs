@@ -584,7 +584,8 @@ impl Engine {
         if !self.is_valid_actor(act) {
             return;
         }
-        let room = self.room as i32;
+        // Actor::putActor(x, y) conserva la sala del actor.
+        let room = self.actors[act as usize].room;
         self.put_actor(act, x, y, room);
     }
 
@@ -602,7 +603,8 @@ impl Engine {
         } else {
             (30, 60)
         };
-        let room = self.room as i32;
+        // Actor::putActor(x, y) conserva la sala del actor.
+        let room = self.actors[act as usize].room;
         self.put_actor(act, x, y, room);
     }
 

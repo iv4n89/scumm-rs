@@ -781,7 +781,9 @@ impl Engine {
             }
         }
         self.redraw_verbs();
+        // runInventoryScriptEx: inventario y, en v1/v2, la linea de frase.
         self.redraw_inventory();
+        self.draw_sentence();
     }
 
     /// ScummEngine::getVerbSlot.

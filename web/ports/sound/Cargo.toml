@@ -1,0 +1,14 @@
+[package]
+name = "sound"
+version = "0.1.0"
+edition = "2021"
+license = "GPL-2.0-or-later"
+description = "Reproductor de sonido de SCUMM v2 (altavoz interno / PCjr) para el port de Maniac Mansion a Rust/WASM"
+
+[lib]
+name = "sound"
+path = "src/lib.rs"
+
+# Crate hoja autocontenido: se declara raíz de workspace propia para no
+# quedar absorbido por el manifiesto de ../.. (web/Cargo.toml).
+[workspace]

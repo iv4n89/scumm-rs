@@ -620,6 +620,20 @@ impl Costume {
     /// Construye la tabla de remapeo de 16 entradas que usa el renderizador
     /// (ClassicCostumeRenderer::setPalette, rama GF_OLD_BUNDLE + version == 2
     /// en EGA) a partir de Actor::_palette.
+    /// ClassicCostumeRenderer::setPalette con las luces de la sala: si no
+    /// incluyen LIGHTMODE_actor_use_colors (sala a oscuras), el actor se
+    /// dibuja como silueta: todo color 8 y el 12 a negro.
+    pub fn remap_lights(&self, actor_palette: &[u8; 16], use_colors: bool) -> [u8; 16] {
+        if use_colors {
+            return self.remap(actor_palette);
+        }
+        let mut p = [8u8; 16];
+        p[12] = 0;
+        let base = p[0];
+        p[(self.color & 0x0F) as usize] = base;
+        p
+    }
+
     pub fn remap(&self, actor_palette: &[u8; 16]) -> [u8; 16] {
         let mut p = *actor_palette;
         // if (_vm->_game.version == 2) _palette[12] = 0x0C;

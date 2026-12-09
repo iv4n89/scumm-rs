@@ -134,7 +134,7 @@ impl Engine {
             .text
             .iter()
             .copied()
-            .chain(["", "Retroceso: volver atras en el tiempo."])
+            .chain(["", "Menu > Volver atras (o Retroceso)."])
             .collect();
         let font = self.font();
         let width = |s: &str| s.bytes().map(|c| font.char_width(c)).sum::<i32>();

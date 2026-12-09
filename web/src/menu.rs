@@ -1,0 +1,536 @@
+//! Interfaz propia dibujada dentro del juego (no esta en el original): menu
+//! de opciones, ayuda de teclado, panel de chavales y avisos breves.
+//!
+//! Se abre con el icono de la esquina superior derecha, con ESC cuando no
+//! hay escena que saltar o con F1 (la ayuda). Mientras esta abierta el
+//! juego se detiene. Lo que depende del navegador (audio, efecto CRT,
+//! archivos, partida nueva) se pide a la pagina con un codigo de accion
+//! (`take_ui_action`) y la pagina informa del estado con `set_ui_option`.
+//!
+//! Los textos van sin tildes: la fuente del juego no las tiene.
+
+use std::collections::VecDeque;
+
+use charset::Surface;
+
+use crate::engine::Engine;
+use crate::gfx::{SCREEN_H, SCREEN_W};
+use crate::input::VERB_TOP;
+use crate::vars;
+
+// Colores EGA.
+const BLACK: u8 = 0;
+const GREEN: u8 = 2;
+const MAGENTA: u8 = 5;
+const GRAY: u8 = 7;
+const DARK_GRAY: u8 = 8;
+const LIGHT_MAGENTA: u8 = 13;
+const YELLOW: u8 = 14;
+const WHITE: u8 = 15;
+
+const LINE_H: i32 = 9;
+/// Teclas propias de la interfaz (ademas de ASCII, ESC = 27 y F1 = 315).
+pub const UI_KEY_UP: u16 = 1;
+pub const UI_KEY_DOWN: u16 = 2;
+const KEY_ENTER: u16 = 13;
+const KEY_ESC: u16 = 27;
+const KEY_F1: u16 = 315;
+const KEY_F5: u16 = 319;
+
+/// Iconos de la linea de dialogo: menu (siempre) y ayuda (con teclado).
+const MENU_ICON: Rect = Rect { left: 296, top: 0, right: 320, bottom: 14 };
+const HELP_ICON: Rect = Rect { left: 272, top: 0, right: 296, bottom: 14 };
+
+/// Avisos breves: unos 3 s (se cuentan fotogramas dibujados).
+const TOAST_FRAMES: u32 = 180;
+
+/// Opciones que conoce la pagina.
+#[derive(Clone, Copy)]
+pub enum UiOption {
+    Sound = 0,
+    Music = 1,
+    Crt = 2,
+    CrtAvailable = 3,
+    FastForward = 4,
+    Keyboard = 5,
+}
+
+/// Peticiones a la pagina.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum UiAction {
+    ToggleSound = 1,
+    ToggleMusic = 2,
+    ToggleCrt = 3,
+    ToggleFastForward = 4,
+    ExportSaves = 5,
+    ImportSaves = 6,
+    NewGame = 7,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum Overlay {
+    #[default]
+    None,
+    Menu,
+    Help,
+    Kids,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Item {
+    Continue,
+    SkipScene,
+    SaveLoad,
+    Rewind,
+    Kids,
+    FastForward,
+    Sound,
+    Music,
+    Crt,
+    Export,
+    Import,
+    Help,
+    NewGame,
+}
+
+#[derive(Clone, Copy, Debug)]
+struct Rect {
+    left: i32,
+    top: i32,
+    right: i32,
+    bottom: i32,
+}
+
+impl Rect {
+    fn contains(&self, x: i32, y: i32) -> bool {
+        x >= self.left && x < self.right && y >= self.top && y < self.bottom
+    }
+}
+
+#[derive(Default)]
+pub struct Ui {
+    pub overlay: Overlay,
+    sel: usize,
+    /// "Nueva partida" pide una segunda pulsacion.
+    confirm_new: bool,
+    options: [bool; 6],
+    actions: VecDeque<UiAction>,
+    toast: Option<(Vec<u8>, u32)>,
+}
+
+impl Ui {
+    fn opt(&self, o: UiOption) -> bool {
+        self.options[o as usize]
+    }
+}
+
+fn yes_no(label: &str, on: bool) -> Vec<u8> {
+    format!("{label}: {}", if on { "si" } else { "no" }).into_bytes()
+}
+
+impl Engine {
+    pub fn ui_open(&self) -> bool {
+        self.ui.overlay != Overlay::None
+    }
+
+    pub fn set_ui_option(&mut self, o: usize, on: bool) {
+        if let Some(v) = self.ui.options.get_mut(o) {
+            *v = on;
+        }
+    }
+
+    pub fn take_ui_action(&mut self) -> Option<UiAction> {
+        self.ui.actions.pop_front()
+    }
+
+    /// Aviso breve en la parte baja de la sala.
+    pub fn toast(&mut self, text: &[u8]) {
+        self.ui.toast = Some((text.to_vec(), TOAST_FRAMES));
+    }
+
+    fn open(&mut self, o: Overlay) {
+        self.ui.overlay = o;
+        self.ui.sel = 0;
+        self.ui.confirm_new = false;
+        self.hotspot = None;
+    }
+
+    fn cutscene_skippable(&self) -> bool {
+        self.vars.read(vars::VAR_CUTSCENEEXIT_KEY) != 0
+    }
+
+    fn menu_items(&self) -> Vec<(Item, Vec<u8>, bool)> {
+        let ui = &self.ui;
+        let age = self.rewind.next_age_secs();
+        let mut v: Vec<(Item, Vec<u8>, bool)> = vec![(Item::Continue, b"Continuar".to_vec(), true)];
+        if self.cutscene_skippable() {
+            v.push((Item::SkipScene, b"Saltar escena".to_vec(), true));
+        }
+        v.push((Item::SaveLoad, b"Guardar o cargar".to_vec(), true));
+        v.push(match age {
+            Some(s) => (Item::Rewind, format!("Volver atras ({s} s)").into_bytes(), true),
+            None => (Item::Rewind, b"Volver atras".to_vec(), false),
+        });
+        v.push((Item::Kids, b"Chavales".to_vec(), true));
+        v.push((
+            Item::FastForward,
+            format!("Velocidad: {}", if ui.opt(UiOption::FastForward) { "x4" } else { "normal" }).into_bytes(),
+            true,
+        ));
+        v.push((Item::Sound, yes_no("Sonido", ui.opt(UiOption::Sound)), true));
+        v.push((Item::Music, yes_no("Musica", ui.opt(UiOption::Music)), true));
+        if ui.opt(UiOption::CrtAvailable) {
+            v.push((Item::Crt, yes_no("Efecto CRT", ui.opt(UiOption::Crt)), true));
+        }
+        v.push((Item::Export, b"Exportar partidas".to_vec(), true));
+        v.push((Item::Import, b"Importar partidas".to_vec(), true));
+        v.push((Item::Help, b"Ayuda de teclado".to_vec(), true));
+        let new_label: &[u8] = if ui.confirm_new { b"Nueva partida? Pulsa otra vez" } else { b"Nueva partida" };
+        v.push((Item::NewGame, new_label.to_vec(), true));
+        v
+    }
+
+    /// Recuadro del menu y de cada opcion.
+    fn menu_layout(&self, items: &[(Item, Vec<u8>, bool)]) -> (Rect, Vec<Rect>) {
+        let font = self.font();
+        let w = items
+            .iter()
+            .map(|(_, l, _)| l.iter().map(|&c| font.char_width(c)).sum::<i32>())
+            .max()
+            .unwrap_or(0)
+            .max(120)
+            + 24;
+        let h = items.len() as i32 * LINE_H + LINE_H + 12;
+        let left = (SCREEN_W as i32 - w) / 2;
+        let top = ((SCREEN_H as i32 - h) / 2).max(0);
+        let rows = (0..items.len() as i32)
+            .map(|i| {
+                let y = top + 6 + LINE_H + i * LINE_H;
+                Rect { left: left + 2, top: y, right: left + w - 2, bottom: y + LINE_H }
+            })
+            .collect();
+        (Rect { left, top, right: left + w, bottom: top + h }, rows)
+    }
+
+    fn activate(&mut self, item: Item) {
+        if item != Item::NewGame {
+            self.ui.confirm_new = false;
+        }
+        let close = |e: &mut Engine| e.ui.overlay = Overlay::None;
+        match item {
+            Item::Continue => close(self),
+            Item::SkipScene => {
+                close(self);
+                self.key_down(KEY_ESC);
+            }
+            Item::SaveLoad => {
+                close(self);
+                self.key_down(KEY_F5);
+            }
+            Item::Rewind => {
+                close(self);
+                let msg = match self.rewind() {
+                    Some(secs) => format!("Has vuelto {secs} s atras"),
+                    None => "No hay nada a lo que volver".to_string(),
+                };
+                self.toast(msg.as_bytes());
+            }
+            Item::Kids => self.open(Overlay::Kids),
+            Item::Help => self.open(Overlay::Help),
+            Item::FastForward => self.ui.actions.push_back(UiAction::ToggleFastForward),
+            Item::Sound => self.ui.actions.push_back(UiAction::ToggleSound),
+            Item::Music => self.ui.actions.push_back(UiAction::ToggleMusic),
+            Item::Crt => self.ui.actions.push_back(UiAction::ToggleCrt),
+            Item::Export => {
+                close(self);
+                self.ui.actions.push_back(UiAction::ExportSaves);
+            }
+            Item::Import => {
+                close(self);
+                self.ui.actions.push_back(UiAction::ImportSaves);
+            }
+            Item::NewGame => {
+                if self.ui.confirm_new {
+                    close(self);
+                    self.ui.actions.push_back(UiAction::NewGame);
+                } else {
+                    self.ui.confirm_new = true;
+                }
+            }
+        }
+    }
+
+    // --- entrada ------------------------------------------------------------
+
+    /// Movimiento del raton con la interfaz abierta.
+    pub fn ui_mouse_move(&mut self, x: i32, y: i32) {
+        if self.ui.overlay == Overlay::Menu {
+            let items = self.menu_items();
+            let (_, rows) = self.menu_layout(&items);
+            if let Some(i) = rows.iter().position(|r| r.contains(x, y)) {
+                if i != self.ui.sel {
+                    self.ui.confirm_new = false;
+                }
+                self.ui.sel = i;
+            }
+        }
+    }
+
+    /// Clic. Devuelve true si lo ha consumido la interfaz.
+    pub fn ui_mouse_down(&mut self, x: i32, y: i32) -> bool {
+        match self.ui.overlay {
+            Overlay::None => {
+                if MENU_ICON.contains(x, y) {
+                    self.open(Overlay::Menu);
+                    return true;
+                }
+                if self.ui.opt(UiOption::Keyboard) && HELP_ICON.contains(x, y) {
+                    self.open(Overlay::Help);
+                    return true;
+                }
+                false
+            }
+            Overlay::Menu => {
+                let items = self.menu_items();
+                let (frame, rows) = self.menu_layout(&items);
+                if let Some(i) = rows.iter().position(|r| r.contains(x, y)) {
+                    self.ui.sel = i;
+                    if items[i].2 {
+                        self.activate(items[i].0);
+                    }
+                } else if !frame.contains(x, y) {
+                    self.ui.overlay = Overlay::None;
+                }
+                true
+            }
+            Overlay::Help | Overlay::Kids => {
+                self.ui.overlay = Overlay::None;
+                true
+            }
+        }
+    }
+
+    /// Tecla. Devuelve true si la ha consumido la interfaz.
+    pub fn ui_key(&mut self, code: u16) -> bool {
+        match self.ui.overlay {
+            Overlay::None => {
+                if code == KEY_F1 {
+                    self.open(Overlay::Help);
+                    return true;
+                }
+                // ESC salta la escena si se puede; si no, abre el menu.
+                if code == KEY_ESC && !self.cutscene_skippable() && !self.paused {
+                    self.open(Overlay::Menu);
+                    return true;
+                }
+                false
+            }
+            Overlay::Menu => {
+                let items = self.menu_items();
+                let n = items.len();
+                match code {
+                    UI_KEY_UP => {
+                        self.ui.sel = (self.ui.sel + n - 1) % n;
+                        self.ui.confirm_new = false;
+                    }
+                    UI_KEY_DOWN => {
+                        self.ui.sel = (self.ui.sel + 1) % n;
+                        self.ui.confirm_new = false;
+                    }
+                    KEY_ENTER | 32 => {
+                        let i = self.ui.sel.min(n - 1);
+                        if items[i].2 {
+                            self.activate(items[i].0);
+                        }
+                    }
+                    KEY_ESC => self.ui.overlay = Overlay::None,
+                    KEY_F1 => self.open(Overlay::Help),
+                    _ => {}
+                }
+                true
+            }
+            Overlay::Help | Overlay::Kids => {
+                // ESC o F1 vuelven al juego; el resto tambien, salvo
+                // flechas (por si se esta leyendo).
+                if code != UI_KEY_UP && code != UI_KEY_DOWN {
+                    self.ui.overlay = Overlay::None;
+                }
+                true
+            }
+        }
+    }
+
+    // --- dibujo -------------------------------------------------------------
+
+    /// Iconos de la linea de dialogo (debajo del texto del juego).
+    pub fn draw_ui_icons(&self, screen: &mut Surface) {
+        // Menu: tres rayas.
+        for row in [2, 5, 8] {
+            for x in 306..314 {
+                screen.put(x, row, GRAY);
+            }
+        }
+        if self.ui.opt(UiOption::Keyboard) {
+            let font = self.font();
+            font.draw_char(screen, 284, 1, b'?', GRAY);
+        }
+    }
+
+    /// Interfaz abierta y aviso breve, encima de todo.
+    pub fn draw_ui(&mut self, screen: &mut Surface) {
+        match self.ui.overlay {
+            Overlay::None => {}
+            Overlay::Menu => self.draw_menu(screen),
+            Overlay::Help => self.draw_text_panel(screen, b"AYUDA DE TECLADO", &help_lines()),
+            Overlay::Kids => {
+                let lines = self.kids_lines();
+                self.draw_text_panel(screen, b"CHAVALES", &lines);
+            }
+        }
+        if let Some((text, left)) = self.ui.toast.take() {
+            if self.ui.overlay == Overlay::None {
+                self.draw_toast(screen, &text);
+            }
+            if left > 1 {
+                self.ui.toast = Some((text, left - 1));
+            }
+        }
+    }
+
+    fn draw_frame(screen: &mut Surface, r: Rect) {
+        for y in r.top..r.bottom {
+            for x in r.left..r.right {
+                let edge = y == r.top || y == r.bottom - 1 || x == r.left || x == r.right - 1;
+                screen.put(x, y, if edge { MAGENTA } else { BLACK });
+            }
+        }
+    }
+
+    fn text(&self, screen: &mut Surface, mut x: i32, y: i32, text: &[u8], color: u8) {
+        let font = self.font();
+        for &c in text {
+            font.draw_char(screen, x, y, c, color);
+            x += font.char_width(c);
+        }
+    }
+
+    fn text_width(&self, text: &[u8]) -> i32 {
+        let font = self.font();
+        text.iter().map(|&c| font.char_width(c)).sum()
+    }
+
+    fn draw_menu(&self, screen: &mut Surface) {
+        let items = self.menu_items();
+        let (frame, rows) = self.menu_layout(&items);
+        Self::draw_frame(screen, frame);
+        let title = b"MANIAC MANSION";
+        let tx = frame.left + (frame.right - frame.left - self.text_width(title)) / 2;
+        self.text(screen, tx, frame.top + 4, title, LIGHT_MAGENTA);
+        for (i, ((_, label, enabled), r)) in items.iter().zip(&rows).enumerate() {
+            let color = if !enabled {
+                DARK_GRAY
+            } else if i == self.ui.sel {
+                YELLOW
+            } else {
+                GREEN
+            };
+            if i == self.ui.sel && *enabled {
+                self.text(screen, r.left + 4, r.top, b">", YELLOW);
+            }
+            self.text(screen, r.left + 14, r.top, label, color);
+        }
+    }
+
+    fn draw_text_panel(&self, screen: &mut Surface, title: &[u8], lines: &[(Vec<u8>, u8)]) {
+        let w = lines
+            .iter()
+            .map(|(l, _)| self.text_width(l))
+            .chain([self.text_width(title)])
+            .max()
+            .unwrap_or(0)
+            + 16;
+        let w = w.min(SCREEN_W as i32);
+        let h = (lines.len() as i32 + 2) * LINE_H + 10;
+        let r = Rect {
+            left: (SCREEN_W as i32 - w) / 2,
+            top: ((SCREEN_H as i32 - h) / 2).max(0),
+            right: (SCREEN_W as i32 - w) / 2 + w,
+            bottom: ((SCREEN_H as i32 - h) / 2).max(0) + h,
+        };
+        Self::draw_frame(screen, r);
+        let tx = r.left + (w - self.text_width(title)) / 2;
+        self.text(screen, tx, r.top + 4, title, LIGHT_MAGENTA);
+        for (i, (line, color)) in lines.iter().enumerate() {
+            self.text(screen, r.left + 8, r.top + 4 + (i as i32 + 1) * LINE_H, line, *color);
+        }
+        let foot: &[u8] = b"Pulsa para volver";
+        let fx = r.left + (w - self.text_width(foot)) / 2;
+        self.text(screen, fx, r.bottom - LINE_H - 2, foot, DARK_GRAY);
+    }
+
+    fn draw_toast(&self, screen: &mut Surface, text: &[u8]) {
+        let w = self.text_width(text).min(SCREEN_W as i32 - 8) + 12;
+        let left = (SCREEN_W as i32 - w) / 2;
+        let top = VERB_TOP - LINE_H - 10;
+        Self::draw_frame(screen, Rect { left, top, right: left + w, bottom: top + LINE_H + 5 });
+        self.text(screen, left + 6, top + 3, text, WHITE);
+    }
+
+    /// Lineas del panel de chavales (kids.rs), partidas a lo ancho.
+    fn kids_lines(&self) -> Vec<(Vec<u8>, u8)> {
+        let report = self.kids_report();
+        let mut out = Vec::new();
+        let max_w = SCREEN_W as i32 - 32;
+        for line in report.split(|&c| c == b'\n').filter(|l| !l.is_empty()) {
+            let f: Vec<&[u8]> = line.split(|&c| c == b'\t').collect();
+            let (name, room, cur, items) = (f[1], f[2], f[3] == b"1", f.get(4).copied().unwrap_or(b""));
+            let mut head = name.to_vec();
+            head.extend_from_slice(b" - ");
+            head.extend_from_slice(room);
+            if cur {
+                head.extend_from_slice(b" (ahora)");
+            }
+            out.push((head, if cur { YELLOW } else { WHITE }));
+            let names: Vec<&[u8]> = items.split(|&c| c == b'|').filter(|s| !s.is_empty()).collect();
+            if names.is_empty() {
+                out.push((b"  no lleva nada".to_vec(), GREEN));
+                continue;
+            }
+            let mut cur_line = b"  ".to_vec();
+            for (i, n) in names.iter().enumerate() {
+                let mut piece = n.to_vec();
+                if i + 1 < names.len() {
+                    piece.push(b',');
+                }
+                if cur_line.len() > 2 && self.text_width(&cur_line) + self.text_width(&piece) + 8 > max_w {
+                    out.push((std::mem::replace(&mut cur_line, b"  ".to_vec()), GREEN));
+                }
+                if cur_line.len() > 2 {
+                    cur_line.push(b' ');
+                }
+                cur_line.extend_from_slice(&piece);
+            }
+            out.push((cur_line, GREEN));
+        }
+        if out.is_empty() {
+            out.push((b"Aun no hay chavales en juego.".to_vec(), WHITE));
+        }
+        out
+    }
+}
+
+fn help_lines() -> Vec<(Vec<u8>, u8)> {
+    let rows: &[(&str, u8)] = &[
+        ("Verbos: Q W E R T / A S D F G", WHITE),
+        ("        Z X C V B", WHITE),
+        ("Inventario: I O K L, flechas U J", WHITE),
+        ("Mayus: ver las letras en pantalla", GREEN),
+        ("Tab: elegir objeto  Enter: usarlo", GREEN),
+        ("Retroceso: volver atras", WHITE),
+        ("Ctrl (mantener): avance rapido", WHITE),
+        ("Espacio: pausa", WHITE),
+        ("Esc: saltar escena o abrir menu", GREEN),
+        ("F5: guardar y cargar  F1: ayuda", GREEN),
+    ];
+    rows.iter().map(|(s, c)| (s.as_bytes().to_vec(), *c)).collect()
+}

@@ -152,6 +152,8 @@ pub struct Engine {
     pub key_hints: bool,
     /// Avisos de callejon sin salida.
     pub dead_ends: crate::deadends::DeadEnds,
+    /// Menu, ayuda, panel de chavales y avisos (menu.rs).
+    pub ui: crate::menu::Ui,
 
     // --- estado añadido para el interprete de guiones -------------------
     pub rng: crate::support::Rng,
@@ -264,6 +266,7 @@ impl Engine {
             hotspot: None,
             key_hints: false,
             dead_ends: Default::default(),
+            ui: Default::default(),
             rng: crate::support::Rng::new(),
             resource_mapper: [0; 128],
             room_palette: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15],
@@ -486,7 +489,7 @@ impl Engine {
     /// Como en `ScummEngine::go`, el bucle del juego solo da una vuelta cada
     /// `VAR_TIMER_NEXT` ticks (minimo 1) y recibe ese numero como `delta`.
     pub fn tick(&mut self) {
-        if self.paused {
+        if self.paused || self.ui_open() {
             return;
         }
         self.frame = self.frame.wrapping_add(1);

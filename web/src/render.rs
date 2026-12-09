@@ -48,6 +48,7 @@ impl Engine {
         self.draw_room(&mut screen);
         self.draw_verb_screen(&mut screen);
         self.draw_assist(&mut screen);
+        self.draw_ui_icons(&mut screen);
         // Texto de dialogo por encima de todo.
         for (dst, &src) in screen.data.iter_mut().zip(self.text.surf.data.iter()) {
             if src != TRANSPARENT {
@@ -66,6 +67,7 @@ impl Engine {
             let x = ((SCREEN_W as i32 - w) / 2).max(0);
             self.draw_ui_string(&font, &mut screen, x, 0, msg, 14);
         }
+        self.draw_ui(&mut screen);
         for y in 0..SCREEN_H {
             for x in 0..SCREEN_W {
                 let c = screen.data[y * SCREEN_W + x];

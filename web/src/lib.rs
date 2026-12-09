@@ -12,6 +12,7 @@ pub mod audio;
 pub mod deadends;
 pub mod engine;
 pub mod kids;
+pub mod menu;
 pub mod hotspots;
 pub mod rewind;
 pub mod gfx;
@@ -220,6 +221,10 @@ pub extern "C" fn mm_camera_x() -> usize {
 pub extern "C" fn mm_mouse_move(x: i32, y: i32) {
     ENGINE.with(|e| {
         let mut e = e.borrow_mut();
+        if e.ui_open() {
+            e.ui_mouse_move(x, y);
+            return;
+        }
         // Un movimiento real del raton anula el objetivo elegido con Tab.
         e.hotspot = None;
         e.mouse_move(x, y);
@@ -229,7 +234,12 @@ pub extern "C" fn mm_mouse_move(x: i32, y: i32) {
 /// Boton pulsado: 1 = izquierdo, 2 = derecho.
 #[no_mangle]
 pub extern "C" fn mm_mouse_down(x: i32, y: i32, button: u32) {
-    ENGINE.with(|e| e.borrow_mut().mouse_down(x, y, button));
+    ENGINE.with(|e| {
+        let mut e = e.borrow_mut();
+        if !e.ui_mouse_down(x, y) {
+            e.mouse_down(x, y, button);
+        }
+    });
 }
 
 /// Boton soltado.
@@ -241,13 +251,21 @@ pub extern "C" fn mm_mouse_up(x: i32, y: i32, button: u32) {
 /// 1 si el juego esta en pausa (barra espaciadora).
 #[no_mangle]
 pub extern "C" fn mm_paused() -> u32 {
-    ENGINE.with(|e| e.borrow().paused as u32)
+    ENGINE.with(|e| {
+        let e = e.borrow();
+        (e.paused || e.ui_open()) as u32
+    })
 }
 
 /// Tecla pulsada: codigo ASCII (27 = ESC) o codigo SCUMM < 0x200.
 #[no_mangle]
 pub extern "C" fn mm_key(code: u32) {
-    ENGINE.with(|e| e.borrow_mut().key_down(code as u16));
+    ENGINE.with(|e| {
+        let mut e = e.borrow_mut();
+        if !e.ui_key(code as u16) {
+            e.key_down(code as u16);
+        }
+    });
 }
 
 // --- guardar / cargar --------------------------------------------------
@@ -398,13 +416,25 @@ pub extern "C" fn mm_rewind_age() -> i32 {
 /// Devuelve 1 si hay alguno.
 #[no_mangle]
 pub extern "C" fn mm_hotspot(dir: i32) -> i32 {
-    ENGINE.with(|e| e.borrow_mut().hotspot_step(dir) as i32)
+    ENGINE.with(|e| {
+        let mut e = e.borrow_mut();
+        if e.ui_open() {
+            return 0;
+        }
+        e.hotspot_step(dir) as i32
+    })
 }
 
 /// Enter: clic en el objetivo elegido con Tab. Devuelve 1 si lo habia.
 #[no_mangle]
 pub extern "C" fn mm_hotspot_click() -> i32 {
-    ENGINE.with(|e| e.borrow_mut().hotspot_click() as i32)
+    ENGINE.with(|e| {
+        let mut e = e.borrow_mut();
+        if e.ui_open() {
+            return 0;
+        }
+        e.hotspot_click() as i32
+    })
 }
 
 /// Muestra u oculta las teclas de los verbos y del inventario.
@@ -438,4 +468,32 @@ pub extern "C" fn mm_kids_report() -> usize {
 #[no_mangle]
 pub extern "C" fn mm_report_ptr() -> *const u8 {
     REPORT.with(|b| b.borrow().as_ptr())
+}
+
+// --- interfaz propia (menu.rs) -------------------------------------------
+
+/// 1 si hay menu, ayuda o panel abiertos (el juego esta detenido).
+#[no_mangle]
+pub extern "C" fn mm_ui_open() -> u32 {
+    ENGINE.with(|e| e.borrow().ui_open() as u32)
+}
+
+/// Estado de una opcion de la pagina (menu::UiOption) para el menu.
+#[no_mangle]
+pub extern "C" fn mm_ui_set(option: usize, on: u32) {
+    ENGINE.with(|e| e.borrow_mut().set_ui_option(option, on != 0));
+}
+
+/// Siguiente peticion del menu a la pagina (menu::UiAction), o 0.
+#[no_mangle]
+pub extern "C" fn mm_ui_action() -> i32 {
+    ENGINE.with(|e| e.borrow_mut().take_ui_action().map_or(0, |a| a as i32))
+}
+
+/// Aviso breve con el texto depositado por mm_alloc (bytes de la fuente
+/// del juego, sin tildes).
+#[no_mangle]
+pub extern "C" fn mm_toast() {
+    let text = PENDING.with(|p| std::mem::take(&mut *p.borrow_mut()));
+    ENGINE.with(|e| e.borrow_mut().toast(&text));
 }

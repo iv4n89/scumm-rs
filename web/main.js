@@ -1,0 +1,328 @@
+// Pegamento minimo con el modulo WASM. Sin dependencias ni bundler.
+'use strict';
+
+const SCREEN_W = 320;
+const SCREEN_H = 200;
+const LAST_LFL = 53;
+const TICKS_PER_SECOND = 60;
+const SAMPLE_RATE = 22050;
+const NUM_SLOTS = 100;
+const SLOT_KEY = (n) => 'mmv2-slot-' + n;
+
+const canvas = document.getElementById('screen');
+const ctx = canvas.getContext('2d');
+const msg = document.getElementById('msg');
+const slotInput = document.getElementById('slot');
+const btnMute = document.getElementById('btn-mute');
+
+let ex = null;
+let audio = null;
+let muted = false;
+const playing = new Map();   // id de sonido -> AudioBufferSourceNode
+const slotLen = new Array(NUM_SLOTS).fill(0);
+
+function lflName(n) {
+  return String(n).padStart(2, '0') + '.LFL';
+}
+
+function setMsg(text) {
+  msg.textContent = text;
+}
+
+// --- coordenadas logicas -------------------------------------------------
+
+function toLogical(e) {
+  const r = canvas.getBoundingClientRect();
+  const scale = Math.min(r.width / SCREEN_W, r.height / SCREEN_H) || 1;
+  const offX = r.left + (r.width - SCREEN_W * scale) / 2;
+  const offY = r.top + (r.height - SCREEN_H * scale) / 2;
+  const x = Math.round((e.clientX - offX) / scale);
+  const y = Math.round((e.clientY - offY) / scale);
+  return [
+    Math.max(0, Math.min(SCREEN_W - 1, x)),
+    Math.max(0, Math.min(SCREEN_H - 1, y)),
+  ];
+}
+
+// --- sonido ---------------------------------------------------------------
+
+function ensureAudio() {
+  if (audio === null) {
+    const Ctor = window.AudioContext || window.webkitAudioContext;
+    if (!Ctor) return false;
+    audio = new Ctor();
+  }
+  if (audio.state === 'suspended') audio.resume();
+  return true;
+}
+
+function stopSound(id) {
+  const src = playing.get(id);
+  if (src) {
+    try { src.stop(); } catch (_) { /* ya parado */ }
+    playing.delete(id);
+  }
+}
+
+function stopAllSounds() {
+  for (const id of Array.from(playing.keys())) stopSound(id);
+}
+
+function playSound(id) {
+  stopSound(id);
+  if (muted || !ensureAudio()) return;
+  const n = ex.mm_render_sound(id, SAMPLE_RATE);
+  if (!n) return;
+  const pcm = new Int16Array(ex.memory.buffer, ex.mm_sound_pcm_ptr(), n).slice();
+  const buffer = audio.createBuffer(1, n, SAMPLE_RATE);
+  const ch = buffer.getChannelData(0);
+  for (let i = 0; i < n; i++) ch[i] = pcm[i] / 32768;
+  const src = audio.createBufferSource();
+  src.buffer = buffer;
+  src.loop = (ex.mm_sound_info(id) & 2) !== 0;
+  src.connect(audio.destination);
+  src.start();
+  playing.set(id, src);
+  src.onended = () => { if (playing.get(id) === src) playing.delete(id); };
+}
+
+function drainSoundEvents() {
+  const len = ex.mm_sound_events_len();
+  if (!len) return;
+  const ev = new Uint8Array(ex.memory.buffer, ex.mm_sound_events(), len).slice();
+  for (let i = 0; i + 2 < ev.length; i += 3) {
+    const type = ev[i];
+    const id = ev[i + 1] | (ev[i + 2] << 8);
+    if (type === 1) playSound(id);
+    else if (type === 2) stopSound(id);
+    else if (type === 3) stopAllSounds();
+  }
+}
+
+// --- guardar / cargar ----------------------------------------------------
+
+function b64encode(u8) {
+  let s = '';
+  for (let i = 0; i < u8.length; i += 0x8000) {
+    s += String.fromCharCode.apply(null, u8.subarray(i, i + 0x8000));
+  }
+  return btoa(s);
+}
+
+function b64decode(text) {
+  const s = atob(text);
+  const out = new Uint8Array(s.length);
+  for (let i = 0; i < s.length; i++) out[i] = s.charCodeAt(i);
+  return out;
+}
+
+function restoreSlots() {
+  for (let n = 0; n < NUM_SLOTS; n++) {
+    const text = localStorage.getItem(SLOT_KEY(n));
+    if (!text) continue;
+    try {
+      const blob = b64decode(text);
+      const ptr = ex.mm_alloc(blob.length);
+      new Uint8Array(ex.memory.buffer, ptr, blob.length).set(blob);
+      if (ex.mm_slot_set(n) === 0) slotLen[n] = blob.length;
+    } catch (err) {
+      console.warn('hueco ' + n + ' no restaurado', err);
+    }
+  }
+}
+
+// El juego tambien guarda por su cuenta (guiones): se sincroniza el almacen
+// local con los huecos del motor cuando cambia su tamano.
+function syncSlots() {
+  for (let n = 0; n < NUM_SLOTS; n++) {
+    const len = ex.mm_slot_len(n);
+    if (len === slotLen[n]) continue;
+    if (len === 0) {
+      localStorage.removeItem(SLOT_KEY(n));
+      slotLen[n] = 0;
+      continue;
+    }
+    const blob = new Uint8Array(ex.memory.buffer, ex.mm_slot_ptr(n), len).slice();
+    try {
+      localStorage.setItem(SLOT_KEY(n), b64encode(blob));
+      slotLen[n] = len;
+    } catch (err) {
+      setMsg('no se pudo guardar en el navegador (almacen lleno)');
+      return;
+    }
+  }
+}
+
+function currentSlot() {
+  const n = Number(slotInput.value);
+  if (!Number.isInteger(n) || n < 1 || n >= NUM_SLOTS) {
+    setMsg('hueco no valido (1-99)');
+    return -1;
+  }
+  return n;
+}
+
+// --- arranque ------------------------------------------------------------
+
+async function boot() {
+  const res = await fetch('maniac_web.wasm');
+  if (!res.ok) throw new Error('no se pudo leer maniac_web.wasm');
+  const { instance } = await WebAssembly.instantiate(await res.arrayBuffer(), {});
+  ex = instance.exports;
+
+  for (let n = 0; n <= LAST_LFL; n++) {
+    const r = await fetch('data/' + lflName(n));
+    if (!r.ok) throw new Error('no se pudo leer data/' + lflName(n));
+    const bytes = new Uint8Array(await r.arrayBuffer());
+    const ptr = ex.mm_alloc(bytes.length);
+    new Uint8Array(ex.memory.buffer, ptr, bytes.length).set(bytes);
+    if (ex.mm_load_lfl(n) !== 0) throw new Error('mm_load_lfl(' + n + ')');
+    setMsg('cargando ' + n + '/' + LAST_LFL + '…');
+  }
+
+  if (ex.mm_init() !== 0) throw new Error('mm_init: indice o cadena de recursos invalida');
+
+  restoreSlots();
+
+  const params = new URLSearchParams(location.search);
+  const debugRoom = params.get('sala');
+  if (debugRoom !== null) {
+    if (ex.mm_start_room(Number(debugRoom)) !== 0) throw new Error('no existe la sala ' + debugRoom);
+  } else {
+    ex.mm_start_game();
+  }
+
+  const image = ctx.createImageData(SCREEN_W, SCREEN_H);
+  const tickMs = 1000 / (Number(params.get('fps')) || TICKS_PER_SECOND);
+  let last = performance.now();
+  let debt = 0;
+  let syncAt = last + 2000;
+
+  function frame(now) {
+    debt += now - last;
+    last = now;
+    let ticks = 0;
+    while (debt >= tickMs && ticks < 5) {
+      ex.mm_tick();
+      debt -= tickMs;
+      ticks++;
+    }
+    if (debt > tickMs * 5) debt = 0;   // tras una pausa larga no se acelera
+
+    drainSoundEvents();
+
+    const ptr = ex.mm_render();
+    // La memoria puede crecer entre frames: hay que rehacer la vista.
+    image.data.set(new Uint8ClampedArray(ex.memory.buffer, ptr, SCREEN_W * SCREEN_H * 4));
+    ctx.putImageData(image, 0, 0);
+
+    if (now >= syncAt) {
+      syncSlots();
+      syncAt = now + 2000;
+    }
+    requestAnimationFrame(frame);
+  }
+  requestAnimationFrame(frame);
+
+  setMsg(debugRoom !== null ? 'sala ' + debugRoom : 'listo');
+  installInput();
+  installUi();
+}
+
+// --- entrada -------------------------------------------------------------
+
+function installInput() {
+  let pressTimer = null;
+  let longPress = false;
+
+  canvas.addEventListener('contextmenu', (e) => e.preventDefault());
+
+  canvas.addEventListener('pointermove', (e) => {
+    const [x, y] = toLogical(e);
+    ex.mm_mouse_move(x, y);
+  });
+
+  canvas.addEventListener('pointerdown', (e) => {
+    ensureAudio();
+    const [x, y] = toLogical(e);
+    canvas.setPointerCapture(e.pointerId);
+    ex.mm_mouse_move(x, y);
+    if (e.pointerType === 'mouse') {
+      const button = e.button === 2 ? 2 : 1;
+      ex.mm_mouse_down(x, y, button);
+      return;
+    }
+    // En tactil, una pulsacion larga hace de boton derecho.
+    longPress = false;
+    pressTimer = setTimeout(() => {
+      longPress = true;
+      ex.mm_mouse_down(x, y, 2);
+      ex.mm_mouse_up(x, y, 2);
+    }, 500);
+    ex.mm_mouse_down(x, y, 1);
+  });
+
+  function release(e) {
+    if (pressTimer !== null) {
+      clearTimeout(pressTimer);
+      pressTimer = null;
+    }
+    const [x, y] = toLogical(e);
+    if (e.pointerType === 'mouse') {
+      ex.mm_mouse_up(x, y, e.button === 2 ? 2 : 1);
+    } else if (!longPress) {
+      ex.mm_mouse_up(x, y, 1);
+    }
+  }
+
+  canvas.addEventListener('pointerup', release);
+  canvas.addEventListener('pointercancel', (e) => {
+    if (pressTimer !== null) {
+      clearTimeout(pressTimer);
+      pressTimer = null;
+    }
+    ex.mm_mouse_up(...toLogical(e), 1);
+  });
+}
+
+function installUi() {
+  document.getElementById('btn-new').addEventListener('click', () => {
+    ensureAudio();
+    stopAllSounds();
+    ex.mm_start_game();
+    setMsg('partida nueva');
+  });
+
+  document.getElementById('btn-save').addEventListener('click', () => {
+    const n = currentSlot();
+    if (n < 0) return;
+    if (ex.mm_save_state(n) !== 0) {
+      setMsg('no se pudo guardar');
+      return;
+    }
+    syncSlots();
+    setMsg('guardado en el hueco ' + n);
+  });
+
+  document.getElementById('btn-load').addEventListener('click', () => {
+    const n = currentSlot();
+    if (n < 0) return;
+    if (ex.mm_load_state(n) !== 0) {
+      setMsg('el hueco ' + n + ' esta vacio');
+      return;
+    }
+    stopAllSounds();
+    setMsg('cargado el hueco ' + n);
+  });
+
+  btnMute.addEventListener('click', () => {
+    muted = !muted;
+    btnMute.textContent = muted ? 'Sonido: no' : 'Sonido: sí';
+    if (muted) stopAllSounds();
+  });
+}
+
+boot().catch((err) => {
+  setMsg('error: ' + err.message);
+  console.error(err);
+});

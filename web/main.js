@@ -518,6 +518,9 @@ async function boot() {
 function installInput() {
   let pressTimer = null;
   let longPress = false;
+  // Con la interfaz del motor abierta, en tactil se pulsa y se suelta en
+  // el momento (para arrastrar el deslizador de "Volver atras").
+  let uiGesture = false;
 
   canvas.addEventListener('contextmenu', (e) => e.preventDefault());
 
@@ -545,6 +548,12 @@ function installInput() {
       pollUiActions();
       return;
     }
+    uiGesture = ex.mm_ui_open() !== 0;
+    if (uiGesture) {
+      ex.mm_mouse_down(x, y, 1);
+      pollUiActions();
+      return;
+    }
     // En tactil el clic se hace al soltar; una pulsacion larga hace de
     // boton derecho.
     longPress = false;
@@ -562,6 +571,9 @@ function installInput() {
     const [x, y] = toLogical(e);
     if (e.pointerType === 'mouse') {
       ex.mm_mouse_up(x, y, e.button === 2 ? 2 : 1);
+    } else if (uiGesture) {
+      uiGesture = false;
+      ex.mm_mouse_up(x, y, 1);
     } else if (!longPress) {
       ex.mm_mouse_move(x, y);
       click(x, y, 1);
@@ -570,6 +582,10 @@ function installInput() {
 
   canvas.addEventListener('pointerup', release);
   canvas.addEventListener('pointercancel', () => {
+    if (uiGesture) {
+      uiGesture = false;
+      ex.mm_mouse_up(0, 0, 1);
+    }
     if (pressTimer !== null) {
       clearTimeout(pressTimer);
       pressTimer = null;
@@ -586,7 +602,8 @@ function installInput() {
       ex.mm_ui_set(UI_OPT.keyboard, 1);
     }
     if (ex.mm_ui_open() !== 0) {
-      const code = { ArrowUp: 1, ArrowDown: 2, Enter: 13, Escape: 27, ' ': 32, F1: 315 }[e.key]
+      const code = { ArrowUp: 1, ArrowDown: 2, ArrowLeft: 3, ArrowRight: 4, Backspace: 8,
+        Enter: 13, Escape: 27, ' ': 32, F1: 315 }[e.key]
         ?? (e.key.length === 1 ? e.key.toLowerCase().charCodeAt(0) : 0);
       if (code === 0) return;
       e.preventDefault();
@@ -594,9 +611,12 @@ function installInput() {
       pollUiActions();
       return;
     }
+    // Retroceso abre el deslizador de "Volver atras" (menu.rs).
     if (e.key === 'Backspace') {
       e.preventDefault();
-      rewind();
+      ensureAudio();
+      ex.mm_key(8);
+      pollUiActions();
       return;
     }
     // Ayudas de teclado (motor, hotspots.rs): Tab recorre lo que se puede
@@ -628,13 +648,6 @@ function installInput() {
     ex.mm_key(code);
     pollUiActions();
   });
-}
-
-// Maquina del tiempo: el motor guarda una instantanea cada 5 s (5 minutos).
-function rewind() {
-  ensureAudio();
-  const secs = ex.mm_rewind();
-  setMsg(secs < 0 ? 'no hay nada a lo que volver' : 'has vuelto ' + secs + ' s atrás');
 }
 
 // --- avance rapido -------------------------------------------------------

@@ -1,18 +1,23 @@
 // Pegamento minimo con el modulo WASM. Sin dependencias ni bundler.
+//
+// Plantilla comun de los ports de scumm-rs: lo propio de cada juego (datos,
+// musica, nombres) llega en el objeto GAME de game.js, que la pagina carga
+// antes que este fichero. Ver README de scumm-rs.
 'use strict';
 
 const SCREEN_W = 320;
-const LAST_LFL = 53;
 const TICKS_PER_SECOND = 60;
 const SAMPLE_RATE = 22050;
 const NUM_SLOTS = 100;
-const SLOT_KEY = (n) => 'mmv2-slot-' + n;
+const STORE = (key) => GAME.id + '-' + key;   // claves de localStorage
+const SLOT_KEY = (n) => STORE('slot-' + n);
+document.title = GAME.title;
 
 const canvas = document.getElementById('screen');
 const view = createView(canvas);   // crt.js
 const msg = document.getElementById('msg');
-const MUSIC_OFF_KEY = 'mmv2-musica-no';
-const MUTED_KEY = 'mmv2-sonido-no';
+const MUSIC_OFF_KEY = STORE('musica-no');
+const MUTED_KEY = STORE('sonido-no');
 
 let ex = null;
 let audio = null;
@@ -125,54 +130,25 @@ function stopAllSounds() {
   for (const id of Array.from(streams.keys())) stopStream(id);
 }
 
-// --- musica de NES --------------------------------------------------------
-// La version de DOS solo tiene musica en el titulo y la intro. Encima del
-// juego suena la banda sonora de NES. Prioridad, de mayor a menor:
-//   1. musica que suena dentro del juego (radio, Victrola, arcade...): sale
-//      de los sonidos de DOS que la disparan, que entonces no se reproducen;
-//   2. pista propia de la sala (titulo, plato de TV, editorial, Edsel...);
-//   3. escenas "Mientras tanto..." sin el chaval actual: tema de los Edison;
-//   4. tema del chaval que se controla (VAR_EGO).
+// --- musica ----------------------------------------------------------------
+// Musica opcional encima del juego (por ejemplo, la de otra version). La
+// decide GAME.music; prioridad, de mayor a menor:
+//   1. musica disparada por un sonido del juego (GAME.music.soundTrack),
+//      que entonces no se reproduce;
+//   2. pista propia de la sala (GAME.music.roomTrack);
+//   3. lo que diga GAME.music.track (personaje, escenas...).
 // Si falta un fichero en music/, en ese momento suena lo que traiga el juego.
+// Los sonidos de GAME.music.gameMusic son musica del propio juego: callan
+// con "Musica: no" y cuando suena la pista de la sala.
 
 const MUSIC_DIR = 'music/';
 const MUSIC_VOLUME = 0.5;
 const MUSIC_FADE = 0.6;          // segundos de fundido al cambiar de tema
 const MUSIC_CACHE = 3;           // pistas decodificadas en memoria
-const CUTSCENE_DELAY = 1500;     // ms de escena antes de pasar al tema Edison
-const VAR_CURSORSTATE = 21;      // vale 200 durante una escena (o2_cutscene)
-
-// VAR_EGO -> tema del chaval.
-const KID_TRACK = {
-  1: 'syd', 2: 'razor', 3: 'dave', 4: 'michael', 5: 'bernard', 6: 'wendy', 7: 'jeff',
-};
-// Salas con pista propia.
-const ROOM_TRACK = {
-  45: 'titulo', 33: 'titulo',              // titulo/seleccion e intro
-  2: 'dr_fred', 31: 'dr_fred',             // laboratorio del Dr. Fred
-  40: 'mark', 41: 'mark',                  // anuncio y oficina de la editorial
-  42: 'talk_show',                         // plato de television
-  32: 'edsel', 46: 'edsel', 48: 'edsel',   // el Edsel despega
-  39: 'arcade',                            // records de Lio de Meteoritos
-};
-// Musica de DOS de la intro: calla si suena el titulo de NES.
-const DOS_INTRO_MUSIC = new Set([56, 57, 58]);
-
-// Sonido de DOS -> pista de NES que lo sustituye (o null si se deja).
-function soundTrack(id, room) {
-  switch (id) {
-    case 20: // radio o equipo de musica encendidos
-      if (room === 20) return 'eddie_van_tentacle';
-      if (room === 21) return 'radio_espacial';
-      return 'doo_dop_deep';
-    case 44: return 'tentaculo';                       // disco en la Victrola
-    case 11: return room === 18 ? 'arcade' : null;      // Lio de Meteoritos
-    case 59: return 'fusion_nuclear';                  // alarma del reactor
-    case 69: return 'explosion';
-    case 55: return 'final';
-    default: return null;
-  }
-}
+const GAME_MUSIC = GAME.music || {};
+const GAME_MUSIC_SOUNDS = new Set(GAME_MUSIC.gameMusic || []);
+const roomTrack = (room) => (GAME_MUSIC.roomTrack ? GAME_MUSIC.roomTrack(room) : null) || null;
+const soundTrack = (id, room) => (GAME_MUSIC.soundTrack ? GAME_MUSIC.soundTrack(id, room) : null) || null;
 
 const music = {
   want: null,        // pista que toca segun el estado del juego
@@ -182,8 +158,7 @@ const music = {
   cache: new Map(),  // nombre -> AudioBuffer
   missing: new Set(),
   loops: {},         // nombre -> [inicio, fin] en segundos (music/loops.json)
-  overlays: [],      // [{ id, track }] musica disparada por sonidos de DOS
-  cutsceneSince: 0,
+  overlays: [],      // [{ id, track }] musica disparada por sonidos del juego
   off: localStorage.getItem(MUSIC_OFF_KEY) === '1',   // boton "Musica: no"
 };
 
@@ -196,15 +171,14 @@ function wantedTrack() {
     if (available(music.overlays[i].track)) return music.overlays[i].track;
   }
   const room = ex.mm_current_room();
-  if (available(ROOM_TRACK[room] || null)) return ROOM_TRACK[room];
-  const ego = ex.mm_var(0);
-  const meanwhile = ex.mm_var(VAR_CURSORSTATE) === 200 && ex.mm_actor_room(ego) !== room;
-  if (!meanwhile) music.cutsceneSince = 0;
-  else if (music.cutsceneSince === 0) music.cutsceneSince = performance.now();
-  if (meanwhile && performance.now() - music.cutsceneSince >= CUTSCENE_DELAY && available('edison')) {
-    return 'edison';
-  }
-  return KID_TRACK[ego] || null;
+  if (available(roomTrack(room))) return roomTrack(room);
+  if (!GAME_MUSIC.track) return null;
+  return GAME_MUSIC.track({
+    room,
+    var: (n) => ex.mm_var(n),
+    actorRoom: (a) => ex.mm_actor_room(a),
+    available,
+  }) || null;
 }
 
 async function loadTrack(name) {
@@ -288,8 +262,8 @@ function stopMusic() {
   music.playing = null;
 }
 
-// Eventos de sonido del motor. Devuelve true si la musica de NES sustituye
-// al sonido de DOS y este no debe reproducirse.
+// Eventos de sonido del motor. Devuelve true si la musica sustituye al
+// sonido del juego y este no debe reproducirse.
 function musicSoundEvent(type, id) {
   if (type === 3) {
     music.overlays = music.overlays.filter((o) => !music.loops[o.track]);
@@ -299,8 +273,8 @@ function musicSoundEvent(type, id) {
     music.overlays = music.overlays.filter((o) => o.id !== id || !music.loops[o.track]);
     return false;
   }
-  if (music.off) return DOS_INTRO_MUSIC.has(id);
-  if (DOS_INTRO_MUSIC.has(id) && available(ROOM_TRACK[ex.mm_current_room()] || null)) return true;
+  if (music.off) return GAME_MUSIC_SOUNDS.has(id);
+  if (GAME_MUSIC_SOUNDS.has(id) && available(roomTrack(ex.mm_current_room()))) return true;
   const track = soundTrack(id, ex.mm_current_room());
   if (!available(track)) return false;
   music.overlays = music.overlays.filter((o) => o.id !== id);
@@ -410,7 +384,7 @@ function syncSlots() {
 
 const AUTOSAVE_SLOT = 0;
 const AUTOSAVE_MS = 60000;
-const NO_AUTOSAVE_ROOMS = new Set([45, 33, 50]);   // titulo, intro, menu
+const NO_AUTOSAVE_ROOMS = new Set(GAME.noAutosaveRooms || []);   // titulo, menu...
 
 function autosave() {
   if (ex === null || NO_AUTOSAVE_ROOMS.has(ex.mm_current_room())) return;
@@ -425,19 +399,19 @@ function forgetAutosave() {
 // --- arranque ------------------------------------------------------------
 
 async function boot() {
-  const res = await fetch('maniac_web.wasm');
-  if (!res.ok) throw new Error('no se pudo leer maniac_web.wasm');
+  const res = await fetch(GAME.wasm);
+  if (!res.ok) throw new Error('no se pudo leer ' + GAME.wasm);
   const { instance } = await WebAssembly.instantiate(await res.arrayBuffer(), {});
   ex = instance.exports;
 
-  for (let n = 0; n <= LAST_LFL; n++) {
+  for (let n = 0; n <= GAME.lastLfl; n++) {
     const r = await fetch('data/' + lflName(n));
     if (!r.ok) throw new Error('no se pudo leer data/' + lflName(n));
     const bytes = new Uint8Array(await r.arrayBuffer());
     const ptr = ex.mm_alloc(bytes.length);
     new Uint8Array(ex.memory.buffer, ptr, bytes.length).set(bytes);
     if (ex.mm_load_lfl(n) !== 0) throw new Error('mm_load_lfl(' + n + ')');
-    setMsg('cargando ' + n + '/' + LAST_LFL + '…');
+    setMsg('cargando ' + n + '/' + GAME.lastLfl + '…');
   }
 
   if (ex.mm_init() !== 0) throw new Error('mm_init: indice o cadena de recursos invalida');
@@ -670,7 +644,7 @@ window.addEventListener('blur', () => setFastForward(false));
 // Un archivo JSON con todos los huecos (incluido el autoguardado), en el
 // mismo base64 que se usa en localStorage.
 
-const EXPORT_FORMAT = 'maniac-mansion-v2-partidas';
+const EXPORT_FORMAT = GAME.exportFormat || GAME.id + '-partidas';
 const games = (n) => n === 1 ? '1 partida' : n + ' partidas';
 
 function exportSaves() {
@@ -687,7 +661,7 @@ function exportSaves() {
   const blob = new Blob([JSON.stringify({ format: EXPORT_FORMAT, version: 1, slots })], { type: 'application/json' });
   const a = document.createElement('a');
   a.href = URL.createObjectURL(blob);
-  a.download = 'maniac-mansion-partidas-' + new Date().toISOString().slice(0, 10) + '.json';
+  a.download = (GAME.exportName || GAME.id + '-partidas') + '-' + new Date().toISOString().slice(0, 10) + '.json';
   a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 10000);
   setMsg(games(Object.keys(slots).length) + ' exportada' + (Object.keys(slots).length === 1 ? '' : 's'));
@@ -734,7 +708,7 @@ window.addEventListener('blur', releaseHints);
 // El menu lo dibuja y lo maneja el motor; la pagina le cuenta el estado de
 // lo que depende del navegador y atiende sus peticiones.
 
-const CRT_KEY = 'mmv2-crt';
+const CRT_KEY = STORE('crt');
 const UI_OPT = { sound: 0, music: 1, crt: 2, crtAvailable: 3, fastForward: 4, keyboard: 5 };
 const UI_ACTION = { sound: 1, music: 2, crt: 3, fastForward: 4, exportSaves: 5, importSaves: 6, newGame: 7 };
 let crtOn = localStorage.getItem(CRT_KEY) === '1';
@@ -768,7 +742,7 @@ function pollUiActions() {
         if (music.off) {
           stopMusic();
           music.overlays = [];
-          for (const id of DOS_INTRO_MUSIC) stopSound(id);
+          for (const id of GAME_MUSIC_SOUNDS) stopSound(id);
         }
         break;
       case UI_ACTION.crt:

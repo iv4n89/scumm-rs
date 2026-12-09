@@ -18,6 +18,21 @@ use crate::vars;
 
 /// LIGHTMODE_room_lights_on.
 const LIGHTMODE_ROOM_LIGHTS_ON: i32 = 1 << 1;
+/// LIGHTMODE_flashlight_on.
+const LIGHTMODE_FLASHLIGHT_ON: i32 = 1 << 2;
+/// LIGHTMODE_actor_use_colors.
+const LIGHTMODE_ACTOR_USE_COLORS: i32 = 1 << 3;
+
+/// Esquinas redondeadas de la linterna en v2 (gfx.cpp, v2FwdCurveData y
+/// v2BkwdCurveData): una mascara de nibbles a media resolucion.
+const V2_FWD_CURVE: [u8; 32] = [
+    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x0F, 0xFF, 0x00, 0x00, 0xFF, 0xFF, 0x00, 0x0F, 0xFF, 0xFF,
+    0x00, 0xFF, 0xFF, 0xFF, 0x0F, 0xFF, 0xFF, 0xFF, 0x0F, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF,
+];
+const V2_BKWD_CURVE: [u8; 32] = [
+    0x00, 0x00, 0x00, 0x00, 0xFF, 0x00, 0x00, 0x00, 0xFF, 0xFF, 0x00, 0x00, 0xFF, 0xFF, 0x00, 0x00,
+    0xFF, 0xFF, 0xFF, 0x00, 0xFF, 0xFF, 0xFF, 0x00, 0xFF, 0xFF, 0xFF, 0x00, 0xFF, 0xFF, 0xFF, 0xFF,
+];
 /// Color de la linea de frase (_string[2].color en PC).
 const SENTENCE_COLOR: u8 = 13;
 /// Caracteres visibles por objeto del inventario.
@@ -63,7 +78,7 @@ impl Engine {
 
     /// Fondo de la sala con la camara aplicada (objetos y actores: pendiente).
     fn draw_room(&self, screen: &mut Surface) {
-        if self.room == 0 || self.room_h == 0 || !self.is_light_on() {
+        if self.room == 0 || self.room_h == 0 {
             return;
         }
         let h = self.room_h.min((VERB_TOP - MAIN_TOP) as usize);
@@ -89,7 +104,56 @@ impl Engine {
             }
         }
         self.draw_room_objects(screen, &mut zmask);
+        if !self.is_light_on() {
+            self.draw_darkness(screen, h);
+        }
         self.draw_actors(screen, h as i32, &zmask);
+    }
+
+    /// Sala a oscuras: todo negro salvo la linterna, si esta encendida
+    /// (ScummEngine_v5::drawFlashlight; en MM sigue al raton). El fondo y los
+    /// objetos ya estan dibujados: solo se tapa lo que queda fuera.
+    fn draw_darkness(&self, screen: &mut Surface, h: usize) {
+        let lights = self.vars.read(vars::VAR_CURRENT_LIGHTS);
+        let (xs, ys) = (self.flashlight.0 as usize, self.flashlight.1 as usize);
+        let mut lit = vec![false; SCREEN_W * h];
+        if lights & LIGHTMODE_FLASHLIGHT_ON != 0 && xs > 0 && ys > 0 {
+            let (w, fh) = ((xs * 8).min(SCREEN_W), (ys * 8).min(h));
+            let mx = (self.mouse_x.clamp(0, SCREEN_W as i32 - 1) as usize) & !7;
+            let my = ((self.mouse_y - MAIN_TOP).max(0) as usize) & !1;
+            let fx = mx.saturating_sub(w / 2).min(SCREEN_W - w);
+            let fy = my.saturating_sub(fh / 2).min(h - fh);
+            for y in 0..fh {
+                for x in 0..w {
+                    lit[(fy + y) * SCREEN_W + fx + x] = true;
+                }
+            }
+            // Esquinas: 8 filas arriba y abajo, 8 columnas a cada lado.
+            if w >= 16 && fh >= 16 {
+                let mut off = |x: usize, y: usize| lit[(fy + y) * SCREEN_W + fx + x] = false;
+                for i in 0..8 {
+                    let (top, bottom) = (i, fh - 1 - i);
+                    for jj in 0..4 {
+                        let fwd = V2_FWD_CURVE[i * 4 + jj];
+                        let bk = V2_BKWD_CURVE[i * 4 + jj];
+                        let j = jj * 2;
+                        for row in [top, bottom] {
+                            if fwd & 0xF0 == 0 { off(j, row); }
+                            if fwd & 0x0F == 0 { off(j + 1, row); }
+                            if bk & 0x0F == 0 { off(w - 8 + j, row); }
+                            if bk & 0xF0 == 0 { off(w - 8 + j + 1, row); }
+                        }
+                    }
+                }
+            }
+        }
+        for y in 0..h {
+            for x in 0..SCREEN_W {
+                if !lit[y * SCREEN_W + x] {
+                    screen.put(x as i32, MAIN_TOP + y as i32, 0);
+                }
+            }
+        }
     }
 
     /// processActors + drawActorCostume: actores de la sala ordenados por y.
@@ -106,7 +170,9 @@ impl Engine {
             let Some(Some(cost)) = self.costumes.get(a.costume as usize) else { continue };
             let (sx, sy) =
                 costume::actor_screen_pos(a.x, a.y, a.elevation, a.facing, self.camera_x as i32);
-            let remap = cost.remap(&a.palette);
+            let use_colors =
+                self.vars.read(vars::VAR_CURRENT_LIGHTS) & LIGHTMODE_ACTOR_USE_COLORS != 0;
+            let remap = cost.remap_lights(&a.palette, use_colors);
             layer.clear(costume::TRANSPARENT);
             let Some(out) = a.cost.draw(cost, &mut layer, sx, sy, a.facing, &remap) else {
                 continue;

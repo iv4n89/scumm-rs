@@ -14,6 +14,8 @@ const ctx = canvas.getContext('2d');
 const msg = document.getElementById('msg');
 const slotInput = document.getElementById('slot');
 const btnMute = document.getElementById('btn-mute');
+const btnMusic = document.getElementById('btn-music');
+const MUSIC_OFF_KEY = 'mmv2-musica-no';
 
 let ex = null;
 let audio = null;
@@ -180,6 +182,7 @@ const music = {
   loops: {},         // nombre -> [inicio, fin] en segundos (music/loops.json)
   overlays: [],      // [{ id, track }] musica disparada por sonidos de DOS
   cutsceneSince: 0,
+  off: localStorage.getItem(MUSIC_OFF_KEY) === '1',   // boton "Musica: no"
 };
 
 function available(name) {
@@ -268,7 +271,7 @@ async function startTrack(name) {
 
 // Se llama cada frame: cambia de pista cuando cambia el estado del juego.
 function updateMusic() {
-  if (audio === null || muted) return;
+  if (audio === null || muted || music.off) return;
   const want = wantedTrack();
   if (want === music.want && (music.playing === want || !available(want))) return;
   music.want = want;
@@ -294,6 +297,7 @@ function musicSoundEvent(type, id) {
     music.overlays = music.overlays.filter((o) => o.id !== id || !music.loops[o.track]);
     return false;
   }
+  if (music.off) return DOS_INTRO_MUSIC.has(id);
   if (DOS_INTRO_MUSIC.has(id) && available(ROOM_TRACK[ex.mm_current_room()] || null)) return true;
   const track = soundTrack(id, ex.mm_current_room());
   if (!available(track)) return false;
@@ -598,6 +602,19 @@ function installUi() {
   keyButton('btn-esc', 27);
   keyButton('btn-menu', 319);
   keyButton('btn-pause', 32);
+
+  const showMusic = () => { btnMusic.textContent = music.off ? 'Música: no' : 'Música: sí'; };
+  showMusic();
+  btnMusic.addEventListener('click', () => {
+    music.off = !music.off;
+    localStorage.setItem(MUSIC_OFF_KEY, music.off ? '1' : '0');
+    showMusic();
+    if (music.off) {
+      stopMusic();
+      music.overlays = [];
+      for (const id of DOS_INTRO_MUSIC) stopSound(id);
+    }
+  });
 
   btnMute.addEventListener('click', () => {
     muted = !muted;

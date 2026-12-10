@@ -71,7 +71,7 @@ impl Engine {
     }
 
     /// Actor_v2::isPlayer: VAR(42) <= numero <= VAR(43).
-    fn is_player(&self, id: i32) -> bool {
+    pub(crate) fn is_player(&self, id: i32) -> bool {
         self.vars.read(42) <= id && id <= self.vars.read(43)
     }
 

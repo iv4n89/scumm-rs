@@ -222,14 +222,36 @@ impl Engine {
     }
 
     /// ScummEngine::getObjActToObjActDist.
+    /// ScummEngine::getObjActToObjActDist.
     pub fn get_obj_act_to_obj_act_dist(&self, a: i32, b: i32) -> i32 {
+        let (a_actor, b_actor) = (self.obj_is_actor(a), self.obj_is_actor(b));
+        // Dos actores de la misma sala, que no es la actual: distancia 0.
+        if a_actor && b_actor {
+            let (ra, rb) = (self.actor_room(a), self.actor_room(b));
+            if ra.is_some() && ra == rb && ra != Some(0) && !self.actor_in_current_room(a) {
+                return 0;
+            }
+        }
         let Some((x, y)) = self.get_object_or_actor_xy(a) else {
             return 0xFF;
         };
-        let Some((x2, y2)) = self.get_object_or_actor_xy(b) else {
+        let Some((mut x2, mut y2)) = self.get_object_or_actor_xy(b) else {
             return 0xFF;
         };
+        // Solo de actor a objeto: el punto del objeto se lleva a la caja mas
+        // cercana, que es donde el actor puede llegar. Sin esto, una puerta
+        // con el punto de llegada fuera de las cajas (el estudio de pintura
+        // de Maniac) da "No puedo llegar" aunque el chaval este delante.
+        if a_actor && !b_actor {
+            let r = self.walk_boxes.adjust_xy_to_be_in_box_search(x2, y2, self.is_player(a));
+            x2 = r.x;
+            y2 = r.y;
+        }
         Engine::get_dist(x, y, x2, y2)
+    }
+
+    fn actor_room(&self, id: i32) -> Option<i32> {
+        self.actor_index(id).map(|i| self.actors[i].room)
     }
 
     /// ScummEngine::getActorFromPos (pixeles de sala).

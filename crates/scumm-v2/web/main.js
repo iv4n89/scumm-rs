@@ -27,7 +27,7 @@ const playing = new Map();   // id de sonido -> AudioBufferSourceNode
 const streams = new Map();   // id -> { next: tiempo de audio, nodes: Set }
 const STREAM_CHUNK = 4096;
 const STREAM_AHEAD = 0.5;    // segundos generados por delante
-const slotLen = new Array(NUM_SLOTS).fill(0);
+const slotGen = new Array(NUM_SLOTS).fill(0);   // mm_slot_gen ya copiado al almacen
 
 function lflName(n) {
   return String(n).padStart(2, '0') + '.LFL';
@@ -348,7 +348,7 @@ function restoreSlots() {
       const blob = b64decode(text);
       const ptr = ex.mm_alloc(blob.length);
       new Uint8Array(ex.memory.buffer, ptr, blob.length).set(blob);
-      if (ex.mm_slot_set(n) === 0) slotLen[n] = blob.length;
+      if (ex.mm_slot_set(n) === 0) slotGen[n] = ex.mm_slot_gen(n);
     } catch (err) {
       console.warn('hueco ' + n + ' no restaurado', err);
     }
@@ -356,20 +356,18 @@ function restoreSlots() {
 }
 
 // El juego tambien guarda por su cuenta (guiones): se sincroniza el almacen
-// local con los huecos del motor cuando cambia su tamano.
+// local con los huecos del motor cada vez que se escriben (no basta con
+// mirar el tamano: dos partidas distintas suelen medir lo mismo).
 function syncSlots() {
   for (let n = 0; n < NUM_SLOTS; n++) {
+    const gen = ex.mm_slot_gen(n);
+    if (gen === slotGen[n]) continue;
     const len = ex.mm_slot_len(n);
-    if (len === slotLen[n]) continue;
-    if (len === 0) {
-      localStorage.removeItem(SLOT_KEY(n));
-      slotLen[n] = 0;
-      continue;
-    }
+    if (len === 0) continue;
     const blob = new Uint8Array(ex.memory.buffer, ex.mm_slot_ptr(n), len).slice();
     try {
       localStorage.setItem(SLOT_KEY(n), b64encode(blob));
-      slotLen[n] = len;
+      slotGen[n] = gen;
     } catch (err) {
       setMsg('no se pudo guardar en el navegador (almacen lleno)');
       return;
@@ -393,7 +391,7 @@ function autosave() {
 
 function forgetAutosave() {
   localStorage.removeItem(SLOT_KEY(AUTOSAVE_SLOT));
-  slotLen[AUTOSAVE_SLOT] = ex.mm_slot_len(AUTOSAVE_SLOT);   // que syncSlots no lo reescriba
+  slotGen[AUTOSAVE_SLOT] = ex.mm_slot_gen(AUTOSAVE_SLOT);   // que syncSlots no lo reescriba
 }
 
 // --- arranque ------------------------------------------------------------
@@ -404,15 +402,21 @@ async function boot() {
   const { instance } = await WebAssembly.instantiate(await res.arrayBuffer(), {});
   ex = instance.exports;
 
-  for (let n = 0; n <= GAME.lastLfl; n++) {
+  // Se piden todos a la vez (en movil, uno tras otro tardaba mucho) y se
+  // entregan al motor en orden.
+  let done = 0;
+  const files = await Promise.all(Array.from({ length: GAME.lastLfl + 1 }, async (_, n) => {
     const r = await fetch('data/' + lflName(n));
     if (!r.ok) throw new Error('no se pudo leer data/' + lflName(n));
     const bytes = new Uint8Array(await r.arrayBuffer());
+    setMsg('cargando ' + ++done + '/' + (GAME.lastLfl + 1) + '…');
+    return bytes;
+  }));
+  files.forEach((bytes, n) => {
     const ptr = ex.mm_alloc(bytes.length);
     new Uint8Array(ex.memory.buffer, ptr, bytes.length).set(bytes);
     if (ex.mm_load_lfl(n) !== 0) throw new Error('mm_load_lfl(' + n + ')');
-    setMsg('cargando ' + n + '/' + GAME.lastLfl + '…');
-  }
+  });
 
   if (ex.mm_init() !== 0) throw new Error('mm_init: indice o cadena de recursos invalida');
 
@@ -512,6 +516,9 @@ function installInput() {
   };
 
   canvas.addEventListener('pointerdown', (e) => {
+    // Solo el primer dedo: un segundo dejaba suelto el temporizador de la
+    // pulsacion larga del primero (clic derecho fantasma).
+    if (!e.isPrimary) return;
     ensureAudio();
     const [x, y] = toLogical(e);
     canvas.setPointerCapture(e.pointerId);
@@ -538,6 +545,7 @@ function installInput() {
   });
 
   function release(e) {
+    if (!e.isPrimary) return;
     if (pressTimer !== null) {
       clearTimeout(pressTimer);
       pressTimer = null;
@@ -692,7 +700,7 @@ async function importSaves(file) {
     new Uint8Array(ex.memory.buffer, ptr, blob.length).set(blob);
     if (ex.mm_slot_set(n) !== 0) continue;
     localStorage.setItem(SLOT_KEY(n), text);
-    slotLen[n] = blob.length;
+    slotGen[n] = ex.mm_slot_gen(n);
     count++;
   }
   setMsg(games(count) + ' importada' + (count === 1 ? '' : 's') + ' (Cargar para jugar)');

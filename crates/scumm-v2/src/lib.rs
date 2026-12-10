@@ -232,6 +232,22 @@ pub extern "C" fn mm_give(obj: i32, actor: i32) -> i32 {
     })
 }
 
+/// Depuracion: lleva al ego a la sala `room` en (x, y) y la camara con el,
+/// como hace actorFollowCamera tras un putActor. Devuelve 0 si se pudo.
+#[no_mangle]
+pub extern "C" fn mm_put_ego(room: i32, x: i32, y: i32) -> i32 {
+    ENGINE.with(|e| {
+        let mut e = e.borrow_mut();
+        let ego = e.vars.read(vars::VAR_EGO);
+        if ego <= 0 {
+            return -1;
+        }
+        e.put_actor(ego, x, y, room);
+        e.actor_follow_camera(ego);
+        0
+    })
+}
+
 /// Sala actual (numero de recurso).
 #[no_mangle]
 pub extern "C" fn mm_current_room() -> usize {

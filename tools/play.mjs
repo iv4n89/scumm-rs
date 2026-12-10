@@ -23,6 +23,7 @@
 //                el objeto tiene que estar en la sala actual
 //   new          partida nueva
 //   room:N       carga la sala N directamente (depuracion)
+//   go:R,X,Y     lleva al ego a la sala R en X,Y con la camara (depuracion)
 //   tab[:-1]     siguiente objetivo tocable (Tab); enter: clic en el
 //   hints:0|1    letras de los verbos (Mayus)
 //   sv:N / ld:N  guardar / cargar el hueco N
@@ -136,6 +137,7 @@ for (const a of actions) {
       console.log('dar', x, 'a', actor, ex.mm_give(x, actor) === 0 ? 'ok' : 'FALLO (no esta en la sala?)');
       break;
     }
+    case 'go': { const [rm, gx, gy] = arg.split(',').map(Number); console.log('go', ex.mm_put_ego(rm, gx, gy) === 0 ? 'ok' : 'FALLO'); break; }
     case 'new': ex.mm_start_game(); break;
     case 'room': console.log('sala', arg, ex.mm_start_room(Number(arg)) === 0 ? 'ok' : 'FALLO'); break;
     case 'tab': ex.mm_hotspot(Number(arg || 1)); break;

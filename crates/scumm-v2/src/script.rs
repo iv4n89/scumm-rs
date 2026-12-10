@@ -245,6 +245,16 @@ impl Engine {
         self.vm.slots.iter().any(|s| s.number == script && s.status != SS_DEAD)
     }
 
+    /// Numero del guion que se esta ejecutando (0 si ninguno). Los de sala
+    /// usan SCRIPT_NUM_EXCD / SCRIPT_NUM_ENCD.
+    pub fn current_script(&self) -> i32 {
+        if self.vm.current == NO_SCRIPT {
+            0
+        } else {
+            self.vm.slots[self.vm.current].number
+        }
+    }
+
     pub fn is_script_running(&self, script: i32) -> bool {
         self.vm
             .slots

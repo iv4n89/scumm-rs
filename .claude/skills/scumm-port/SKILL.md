@@ -150,6 +150,10 @@ primera pantalla jugable.
   en las capturas.
 * `dead_ends`: solo reglas verificadas (método en lecciones). Pueden quedar
   vacías.
+* `on_start_script` / `on_stop_script`: arreglos de fallos del juego
+  original que trae ScummVM para ese juego (ver
+  `referencias/diferencias-scummvm.md`). Devuelven false para ignorar la
+  orden. Solo los que ScummVM tenga para la versión que portas.
 * `game.js`: `noAutosaveRooms` con las salas de título, intro y menú de
   guardar (encuéntralas con `s` mientras se muestran).
 * Música opcional: solo si el prompt da ficheros; sigue el esquema de

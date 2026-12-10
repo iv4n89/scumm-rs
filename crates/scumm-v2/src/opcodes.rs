@@ -803,8 +803,11 @@ impl Engine {
     // --- guiones ----------------------------------------------------------
 
     fn o2_start_script(&mut self) {
-        let script = self.var_or_direct_byte(PARAM_1) as usize;
-        self.run_script(script, false, false);
+        let script = self.var_or_direct_byte(PARAM_1);
+        if !(self.profile.on_start_script)(self, script) {
+            return;
+        }
+        self.run_script(script as usize, false, false);
     }
 
     fn o2_chain_script(&mut self) {
@@ -821,6 +824,9 @@ impl Engine {
 
     fn o2_stop_script(&mut self) {
         let mut script = self.var_or_direct_byte(PARAM_1);
+        if !(self.profile.on_stop_script)(self, script) {
+            return;
+        }
         if script == 0 && self.vm.current != NO_SCRIPT {
             script = self.vm.slots[self.vm.current].number;
         }

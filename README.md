@@ -157,6 +157,10 @@ static PROFILE: GameProfile = GameProfile {
         text: &["Ya no se puede terminar la partida."],
         check: |e: &Engine| e.objs.get_owner(42) == 14,
     }],
+    // Arreglos de fallos del juego original (como los WORKAROUND de
+    // ScummVM): false ignora el startScript / stopScript.
+    on_start_script: |_e, _script| true,
+    ..GameProfile::DEFAULT
 };
 
 scumm_v2::game!(PROFILE);

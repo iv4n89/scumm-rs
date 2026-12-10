@@ -78,6 +78,12 @@ pub struct GameProfile {
     pub room_name: fn(i32) -> Option<&'static str>,
     /// Reglas de callejon sin salida.
     pub dead_ends: &'static [DeadEnd],
+    /// Arreglos de fallos del juego original, como los WORKAROUND de
+    /// ScummVM: se consultan en el opcode startScript con el numero de
+    /// guion. Devolver false ignora la orden.
+    pub on_start_script: fn(&mut crate::Engine, i32) -> bool,
+    /// Igual para el opcode stopScript (numero tal cual, 0 = el actual).
+    pub on_stop_script: fn(&mut crate::Engine, i32) -> bool,
 }
 
 impl GameProfile {
@@ -88,6 +94,8 @@ impl GameProfile {
         party: &[],
         room_name: |_| None,
         dead_ends: &[],
+        on_start_script: |_, _| true,
+        on_stop_script: |_, _| true,
     };
 }
 

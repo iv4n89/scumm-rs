@@ -35,9 +35,9 @@ Por si el recorrido de otra versión de Maniac llega ahí (`script_v2.cpp`):
 * `stopScriptCommon`: la luz del laboratorio vuelve si se para el guion 138.
 * Sala 26: la salida no para el guion 111 si corre el 84.
 
-scumm-rs no tiene ninguno de los cuatro (comprobado al separar el motor): si
-el recorrido tropieza con uno, añádelo como gancho del perfil y actívalo en
-el port de Maniac.
+Los cuatro están en el port de Maniac (`web/src/lib.rs`) con los ganchos
+`on_start_script` / `on_stop_script` del perfil: es el ejemplo a seguir para
+los arreglos de otro juego.
 
 ## Idioma
 

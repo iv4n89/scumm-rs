@@ -24,6 +24,8 @@ const ASSIST_COLOR: u8 = 14;
 const INVENTORY_KEYS: [u8; 4] = *b"iokl";
 /// Altura que se le supone a un personaje por encima de los pies.
 const ACTOR_HEIGHT: i32 = 48;
+/// Duracion de "Ver objetos" (3 s).
+const SHOW_HOTSPOTS_TICKS: u32 = 180;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Target {
@@ -159,12 +161,72 @@ impl Engine {
     }
 
     /// Recuadro del objetivo elegido y letras de ayuda.
+    /// "Ver objetos": marca un rato todo lo que se puede tocar.
+    pub fn show_all_hotspots(&mut self) {
+        self.show_hotspots = SHOW_HOTSPOTS_TICKS;
+    }
+
     pub fn draw_assist(&self, screen: &mut Surface) {
-        if let Some(h) = self.current_hotspot() {
+        if self.show_hotspots > 0 || self.key_hints {
+            self.draw_all_hotspots(screen);
+        } else if let Some(h) = self.current_hotspot() {
             self.draw_hotspot(screen, &h);
         }
         if self.key_hints {
             self.draw_key_hints(screen);
+        }
+    }
+
+    /// Todos los objetivos a la vez: recuadro y nombre, sin que los nombres
+    /// se pisen (el que no cabe baja una linea).
+    fn draw_all_hotspots(&self, screen: &mut Surface) {
+        let mut taken: Vec<(i32, i32, i32, i32)> = Vec::new();
+        for h in self.hotspots() {
+            self.draw_box(screen, &h);
+            let (text, width) = self.hotspot_label(&h);
+            let x = ((h.left + h.right) / 2 - width / 2).clamp(0, (SCREEN_W as i32 - width).max(0));
+            let mut y = ((h.top + h.bottom) / 2 - 4).clamp(MAIN_TOP, VERB_TOP - 8);
+            while taken.iter().any(|&(l, t, r, b)| x < r && x + width > l && y < b && y + 9 > t) {
+                y += 9;
+            }
+            if y > VERB_TOP - 8 {
+                continue;
+            }
+            taken.push((x - 1, y - 1, x + width + 1, y + 8));
+            self.draw_label(screen, x, y, &text, width);
+        }
+    }
+
+    fn hotspot_label(&self, h: &Hotspot) -> (Vec<u8>, i32) {
+        let font = self.font();
+        let text = self.convert_message_to_string(&self.get_obj_or_actor_name(h.id));
+        let width: i32 = text.iter().map(|&c| font.char_width(c)).sum();
+        (text, width)
+    }
+
+    fn draw_label(&self, screen: &mut Surface, x: i32, y: i32, text: &[u8], width: i32) {
+        let font = self.font();
+        for yy in y - 1..y + 8 {
+            for xx in x - 1..x + width + 1 {
+                screen.put(xx, yy, 0);
+            }
+        }
+        let mut left = x;
+        for &c in text {
+            font.draw_char(screen, left, y, c, ASSIST_COLOR);
+            left += font.char_width(c);
+        }
+    }
+
+    fn draw_box(&self, screen: &mut Surface, h: &Hotspot) {
+        let (r, b) = (h.right - 1, h.bottom - 1);
+        for x in h.left..=r {
+            screen.put(x, h.top, ASSIST_COLOR);
+            screen.put(x, b, ASSIST_COLOR);
+        }
+        for y in h.top..=b {
+            screen.put(h.left, y, ASSIST_COLOR);
+            screen.put(r, y, ASSIST_COLOR);
         }
     }
 

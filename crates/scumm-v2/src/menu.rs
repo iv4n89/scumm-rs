@@ -87,6 +87,7 @@ enum Item {
     SkipScene,
     SaveLoad,
     Rewind,
+    ShowObjects,
     Kids,
     FastForward,
     Sound,
@@ -162,6 +163,14 @@ impl Engine {
         self.hotspot = None;
     }
 
+    fn menu_line_h(&self) -> i32 {
+        if self.layout.big {
+            20
+        } else {
+            LINE_H
+        }
+    }
+
     fn cutscene_skippable(&self) -> bool {
         self.vars.read(vars::VAR_CUTSCENEEXIT_KEY) != 0
     }
@@ -174,6 +183,7 @@ impl Engine {
         }
         v.push((Item::SaveLoad, b"Guardar o cargar".to_vec(), true));
         v.push((Item::Rewind, b"Volver atras".to_vec(), self.rewind.can_rewind()));
+        v.push((Item::ShowObjects, b"Ver objetos".to_vec(), self.user_put));
         if !self.profile.party.is_empty() {
             v.push((Item::Kids, self.profile.party_label.as_bytes().to_vec(), true));
         }
@@ -205,13 +215,16 @@ impl Engine {
             .unwrap_or(0)
             .max(120)
             + 24;
-        let h = items.len() as i32 * LINE_H + LINE_H + 12;
+        // En el panel grande (movil en vertical) las filas son mas altas
+        // para tocarlas con el dedo.
+        let lh = self.menu_line_h();
+        let h = items.len() as i32 * lh + LINE_H + 12;
         let left = (SCREEN_W as i32 - w) / 2;
         let top = ((self.layout.height - h) / 2).max(0);
         let rows = (0..items.len() as i32)
             .map(|i| {
-                let y = top + 6 + LINE_H + i * LINE_H;
-                Rect { left: left + 2, top: y, right: left + w - 2, bottom: y + LINE_H }
+                let y = top + 6 + LINE_H + i * lh;
+                Rect { left: left + 2, top: y, right: left + w - 2, bottom: y + lh }
             })
             .collect();
         (Rect { left, top, right: left + w, bottom: top + h }, rows)
@@ -233,6 +246,10 @@ impl Engine {
                 self.key_down(KEY_F5);
             }
             Item::Rewind => self.start_rewind(),
+            Item::ShowObjects => {
+                close(self);
+                self.show_all_hotspots();
+            }
             Item::Kids => self.open(Overlay::Kids),
             Item::Help => self.open(Overlay::Help),
             Item::FastForward => self.ui.actions.push_back(UiAction::ToggleFastForward),
@@ -526,7 +543,12 @@ impl Engine {
     fn quick_buttons(&self) -> Vec<(Rect, Vec<u8>, bool)> {
         let Some((top, bottom)) = self.layout.quickbar() else { return Vec::new() };
         let ff = self.ui.opt(UiOption::FastForward);
-        let labels = [("Menu".to_string(), false), ("Atras".to_string(), false), ("Rapido x4".to_string(), ff)];
+        let labels = [
+            ("Menu".to_string(), false),
+            ("Atras".to_string(), false),
+            ("Objetos".to_string(), self.show_hotspots > 0),
+            ("Rapido".to_string(), ff),
+        ];
         let w = SCREEN_W as i32 / labels.len() as i32;
         labels
             .into_iter()
@@ -542,6 +564,7 @@ impl Engine {
         match i {
             0 => self.open(Overlay::Menu),
             1 => self.start_rewind(),
+            2 => self.show_all_hotspots(),
             _ => self.ui.actions.push_back(UiAction::ToggleFastForward),
         }
     }
@@ -616,10 +639,11 @@ impl Engine {
             } else {
                 GREEN
             };
+            let ty = r.top + (r.bottom - r.top - LINE_H) / 2;
             if i == self.ui.sel && *enabled {
-                self.text(screen, r.left + 4, r.top, b">", YELLOW);
+                self.text(screen, r.left + 4, ty, b">", YELLOW);
             }
-            self.text(screen, r.left + 14, r.top, label, color);
+            self.text(screen, r.left + 14, ty, label, color);
         }
     }
 
@@ -702,7 +726,7 @@ fn help_lines() -> Vec<(Vec<u8>, u8)> {
         ("Verbos: Q W E R T / A S D F G", WHITE),
         ("        Z X C V B", WHITE),
         ("Inventario: I O K L, flechas U J", WHITE),
-        ("Mayus: ver las letras en pantalla", GREEN),
+        ("Mayus: ver letras y objetos", GREEN),
         ("Tab: elegir objeto  Enter: usarlo", GREEN),
         ("Retroceso: volver atras", WHITE),
         ("Ctrl (mantener): avance rapido", WHITE),

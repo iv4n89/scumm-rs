@@ -317,7 +317,7 @@ pub extern "C" fn mm_mouse_move(x: i32, y: i32) {
             e.ui_mouse_move(x, y);
             return;
         }
-        let Some(y) = e.layout.to_virtual(y) else { return };
+        let Some((x, y)) = e.to_virtual(x, y) else { return };
         // Un movimiento real del raton anula el objetivo elegido con Tab.
         e.hotspot = None;
         e.mouse_move(x, y);
@@ -332,7 +332,7 @@ pub extern "C" fn mm_mouse_down(x: i32, y: i32, button: u32) {
         if e.ui_mouse_down(x, y) {
             return;
         }
-        if let Some(y) = e.layout.to_virtual(y) {
+        if let Some((x, y)) = e.to_virtual(x, y) {
             e.mouse_down(x, y, button);
         }
     });
@@ -347,9 +347,10 @@ pub extern "C" fn mm_mouse_up(x: i32, y: i32, button: u32) {
             e.ui_mouse_up();
             return;
         }
-        if let Some(y) = e.layout.to_virtual(y) {
-            e.mouse_up(x, y, button);
-        }
+        // Soltar siempre llega (en un hueco del panel grande, donde estaba).
+        let (mx, my) = (e.mouse_x, e.mouse_y);
+        let (x, y) = e.to_virtual(x, y).unwrap_or((mx, my));
+        e.mouse_up(x, y, button);
     });
 }
 

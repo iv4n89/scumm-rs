@@ -904,7 +904,9 @@ impl Engine {
         let writes = std::mem::take(&mut self.slot_writes);
         let costumes = std::mem::take(&mut self.costumes);
         let frame = self.frame;
+        let layout = std::mem::take(&mut self.layout);
         *self = crate::engine::Engine::new();
+        self.layout = layout;
         self.game = game;
         self.save_slots = slots;
         self.slot_writes = writes;

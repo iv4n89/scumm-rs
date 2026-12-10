@@ -150,6 +150,8 @@ pub struct Engine {
     pub hotspot: Option<crate::hotspots::Target>,
     /// Mostrar las teclas de verbos e inventario (mientras se pulsa Mayus).
     pub key_hints: bool,
+    /// Ticks que quedan de "Ver objetos" (hotspots.rs).
+    pub show_hotspots: u32,
     /// Avisos de callejon sin salida.
     pub dead_ends: crate::deadends::DeadEnds,
     /// Perfil del juego (profile.rs).
@@ -272,6 +274,7 @@ impl Engine {
             rewind: Default::default(),
             hotspot: None,
             key_hints: false,
+            show_hotspots: 0,
             dead_ends: Default::default(),
             profile: crate::profile::current(),
             ui: Default::default(),
@@ -538,6 +541,7 @@ impl Engine {
             self.handle_mouse_over(ego_changed);
         }
         self.full_redraw = false;
+        self.show_hotspots = self.show_hotspots.saturating_sub(1);
     }
 
     pub fn render(&mut self) {

@@ -70,7 +70,8 @@ impl Engine {
         // Pantalla final (layout.rs): la interfaz propia se dibuja ya encima.
         let mut out = Surface::new(SCREEN_W as i32, self.layout.height);
         out.data.fill(0);
-        self.layout.compose(&screen, &mut out);
+        let blocks = self.panel_blocks();
+        self.layout.compose(&screen, &mut out, &blocks);
         self.draw_ui(&mut out);
         self.fb.resize(out.h as usize);
         for y in 0..out.h as usize {

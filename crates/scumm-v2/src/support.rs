@@ -401,6 +401,7 @@ impl Engine {
             let room = self.actors[act as usize].room;
             self.start_scene(room, -1, 0);
             self.camera_mode = CAMERA_FOLLOW_ACTOR;
+            self.camera_follow = act;
             if let Some((x, _)) = self.actor_pos_px(act) {
                 self.camera_center = x;
                 self.set_camera_at(x);
@@ -578,9 +579,10 @@ impl Engine {
         let half = SCREEN_W as i32 / 2;
         self.vars.write(vars::VAR_CAMERA_MIN_X, half);
         self.vars.write(vars::VAR_CAMERA_MAX_X, self.room_w as i32 - half);
-        // En v2 la X de la camara NO se reinicia: solo cambia el modo.
+        // En v2 la X de la camara NO se reinicia: solo cambia el modo. Tampoco
+        // se olvida a quien sigue (startScene no toca camera._follows):
+        // actorFollowCamera hacia otra sala depende de ello.
         self.camera_mode = CAMERA_NORMAL;
-        self.camera_follow = -1;
         // Mantiene camera_x coherente con el centro conservado y la anchura
         // de la nueva sala (moveCamera haria lo mismo en el siguiente ciclo).
         self.clamp_camera();

@@ -548,6 +548,11 @@ fn deserialize_inner(e: &mut Engine, blob: &[u8], from_script: bool) -> Option<(
         e.vm.current = NO_SCRIPT;
         e.vm.num_nested = 0;
     }
+    // Partidas guardadas con la camara atascada: actorFollowCamera hacia otra
+    // sala perdia a quien seguir (modo seguir, sin actor). Sigue al ego.
+    if e.camera_mode == crate::support::CAMERA_FOLLOW_ACTOR && e.camera_follow < 0 {
+        e.camera_follow = e.vars.read(crate::vars::VAR_EGO);
+    }
     e.verb_dirty = true;
     e.inventory_dirty = true;
     e.full_redraw = true;

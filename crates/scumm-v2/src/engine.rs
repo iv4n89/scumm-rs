@@ -190,6 +190,9 @@ pub struct Engine {
     pub sounds_running: Vec<i32>,
     /// Huecos de guardado en memoria.
     pub save_slots: Vec<Option<Vec<u8>>>,
+    /// Escrituras de cada hueco: la web sincroniza su almacen cuando cambia
+    /// (dos partidas distintas suelen medir lo mismo).
+    pub slot_writes: Vec<u32>,
     // --- texto (text.rs) ---------------------------------------------------
     /// _charsetBuffer / _charsetBufPos.
     pub charset_buffer: Vec<u8>,
@@ -291,6 +294,7 @@ impl Engine {
             object_name_res: vec![Vec::new(); NUM_NEW_NAMES],
             sounds_running: Vec::new(),
             save_slots: vec![None; NUM_SAVE_SLOTS],
+            slot_writes: vec![0; NUM_SAVE_SLOTS],
             charset_buffer: Vec::new(),
             charset_buf_pos: 0,
             keep_text: false,

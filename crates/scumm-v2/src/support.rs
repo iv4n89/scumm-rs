@@ -877,6 +877,7 @@ impl Engine {
         }
         let blob = crate::save::serialize(self, from_script);
         self.save_slots[slot] = Some(blob);
+        self.slot_writes[slot] = self.slot_writes[slot].wrapping_add(1);
         true
     }
 
@@ -900,11 +901,13 @@ impl Engine {
         // (camara, texto, escena, inventario, pausa, paleta...).
         let game = std::mem::take(&mut self.game);
         let slots = std::mem::take(&mut self.save_slots);
+        let writes = std::mem::take(&mut self.slot_writes);
         let costumes = std::mem::take(&mut self.costumes);
         let frame = self.frame;
         *self = crate::engine::Engine::new();
         self.game = game;
         self.save_slots = slots;
+        self.slot_writes = writes;
         self.costumes = costumes;
         self.frame = frame;
         if let Some(index) = self.game.index.as_ref() {

@@ -400,6 +400,13 @@ pub extern "C" fn mm_slot_len(slot: usize) -> usize {
     })
 }
 
+/// Cuantas veces se ha escrito el hueco `slot` (guardar o mm_slot_set).
+/// Cambia aunque la partida nueva mida lo mismo que la anterior.
+#[no_mangle]
+pub extern "C" fn mm_slot_gen(slot: usize) -> u32 {
+    ENGINE.with(|e| e.borrow().slot_writes.get(slot).copied().unwrap_or(0))
+}
+
 /// Puntero al blob del hueco `slot` (valido hasta la siguiente escritura
 /// en ese hueco). JS debe copiarlo imediatamente.
 #[no_mangle]
@@ -428,6 +435,7 @@ pub extern "C" fn mm_slot_set(slot: usize) -> i32 {
             return -1;
         }
         e.save_slots[slot] = Some(blob);
+        e.slot_writes[slot] = e.slot_writes[slot].wrapping_add(1);
         0
     })
 }

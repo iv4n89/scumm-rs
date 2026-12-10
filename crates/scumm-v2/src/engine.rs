@@ -195,6 +195,14 @@ pub struct Engine {
     /// Escrituras de cada hueco: la web sincroniza su almacen cuando cambia
     /// (dos partidas distintas suelen medir lo mismo).
     pub slot_writes: Vec<u32>,
+    /// Datos de cada hueco para la pantalla de partidas (menu.rs): sala,
+    /// miniatura y la fecha que anade la web. No van dentro de la partida.
+    pub slot_meta: Vec<Vec<u8>>,
+    /// Ultima vista de juego (la sala, en colores EGA) para las miniaturas.
+    pub last_view: Vec<u8>,
+    pub last_view_room: u8,
+    /// Velocidad del texto del menu: 0 lento, 1 normal, 2 rapido.
+    pub text_speed: u8,
     // --- texto (text.rs) ---------------------------------------------------
     /// _charsetBuffer / _charsetBufPos.
     pub charset_buffer: Vec<u8>,
@@ -298,6 +306,10 @@ impl Engine {
             sounds_running: Vec::new(),
             save_slots: vec![None; NUM_SAVE_SLOTS],
             slot_writes: vec![0; NUM_SAVE_SLOTS],
+            slot_meta: vec![Vec::new(); NUM_SAVE_SLOTS],
+            last_view: Vec::new(),
+            last_view_room: 0,
+            text_speed: 1,
             charset_buffer: Vec::new(),
             charset_buf_pos: 0,
             keep_text: false,

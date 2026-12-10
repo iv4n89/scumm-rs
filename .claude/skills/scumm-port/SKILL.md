@@ -156,6 +156,10 @@ primera pantalla jugable.
   orden. Solo los que ScummVM tenga para la versión que portas.
 * `game.js`: `noAutosaveRooms` con las salas de título, intro y menú de
   guardar (encuéntralas con `s` mientras se muestran).
+* App instalable (opcional): `web/manifest.webmanifest` (nombre del juego,
+  `display: fullscreen`) e `web/icons/icon-192.png` / `icon-512.png`, un
+  recorte del propio juego (el port de Maniac usa la cara de un chaval de
+  la pantalla de elección). `build.sh` los copia si existen.
 * Música opcional: solo si el prompt da ficheros; sigue el esquema de
   `web/music/LEEME.md` y `game.js` del port de Maniac.
 

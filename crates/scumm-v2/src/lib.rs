@@ -408,6 +408,46 @@ pub extern "C" fn mm_slot_gen(slot: usize) -> u32 {
     ENGINE.with(|e| e.borrow().slot_writes.get(slot).copied().unwrap_or(0))
 }
 
+/// Datos del hueco para la pantalla de partidas: sala (1 byte), miniatura
+/// 80x32 en colores EGA y, si la web la ha anadido, la fecha en texto.
+#[no_mangle]
+pub extern "C" fn mm_slot_meta_len(slot: usize) -> usize {
+    ENGINE.with(|e| e.borrow().slot_meta.get(slot).map_or(0, |m| m.len()))
+}
+
+#[no_mangle]
+pub extern "C" fn mm_slot_meta_ptr(slot: usize) -> *const u8 {
+    ENGINE.with(|e| e.borrow().slot_meta.get(slot).map_or(std::ptr::null(), |m| m.as_ptr()))
+}
+
+/// Pone los datos del hueco con el blob depositado por mm_alloc (no cuenta
+/// como escritura del hueco). Devuelve 0 si se pudo.
+#[no_mangle]
+pub extern "C" fn mm_slot_meta_set(slot: usize) -> i32 {
+    let blob = PENDING.with(|p| std::mem::take(&mut *p.borrow_mut()));
+    ENGINE.with(|e| {
+        let mut e = e.borrow_mut();
+        match e.slot_meta.get_mut(slot) {
+            Some(m) => {
+                *m = blob;
+                0
+            }
+            None => -1,
+        }
+    })
+}
+
+/// Velocidad del texto: 0 lento, 1 normal, 2 rapido.
+#[no_mangle]
+pub extern "C" fn mm_text_speed() -> u32 {
+    ENGINE.with(|e| e.borrow().text_speed as u32)
+}
+
+#[no_mangle]
+pub extern "C" fn mm_set_text_speed(v: u32) {
+    ENGINE.with(|e| e.borrow_mut().text_speed = v.min(2) as u8);
+}
+
 /// Puntero al blob del hueco `slot` (valido hasta la siguiente escritura
 /// en ese hueco). JS debe copiarlo imediatamente.
 #[no_mangle]

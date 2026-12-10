@@ -25,6 +25,25 @@ const STRING0_RIGHT: i32 = SCREEN_W as i32 - 1;
 const DEFAULT_TALK_DELAY: i32 = 60;
 /// _defaultTextSpeed por defecto (scumm.cpp).
 pub const DEFAULT_TEXT_SPEED: i32 = 6;
+
+impl Engine {
+    /// Ticks que dura un texto (velocidad del menu; normal = la de ScummVM).
+    fn talk_delay_base(&self) -> i32 {
+        match self.text_speed {
+            0 => DEFAULT_TALK_DELAY * 3 / 2,
+            2 => DEFAULT_TALK_DELAY / 2,
+            _ => DEFAULT_TALK_DELAY,
+        }
+    }
+
+    fn talk_delay_per_char(&self) -> i32 {
+        match self.text_speed {
+            0 => self.default_text_speed * 3 / 2,
+            2 => self.default_text_speed / 2,
+            _ => self.default_text_speed,
+        }
+    }
+}
 const FONT_HEIGHT: i32 = 8;
 
 /// Capa de texto a pantalla completa (indices de color; TRANSPARENT = vacio).
@@ -139,12 +158,12 @@ impl Engine {
             let act = self.talking_actor;
             self.run_actor_talk_script(act, true);
         }
-        self.talk_delay = DEFAULT_TALK_DELAY;
+        self.talk_delay = self.talk_delay_base();
         if !self.keep_text {
             self.restore_charset_bg();
             self.msg_count = 0;
         } else {
-            self.talk_delay += self.msg_count * self.default_text_speed;
+            self.talk_delay += self.msg_count * self.talk_delay_per_char();
         }
 
         let font = self.font();
@@ -168,7 +187,7 @@ impl Engine {
             }
             self.print_char(&font, c, color);
             self.msg_count += 1;
-            self.talk_delay += self.default_text_speed;
+            self.talk_delay += self.talk_delay_per_char();
             let n = self.vars.read(vars::VAR_CHARCOUNT) + 1;
             self.vars.write(vars::VAR_CHARCOUNT, n);
         }

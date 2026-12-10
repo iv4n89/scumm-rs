@@ -11,6 +11,9 @@ const SAMPLE_RATE = 22050;
 const NUM_SLOTS = 100;
 const STORE = (key) => GAME.id + '-' + key;   // claves de localStorage
 const SLOT_KEY = (n) => STORE('slot-' + n);
+const META_KEY = (n) => STORE('slot-' + n + '-meta');   // sala, miniatura y fecha
+const TEXT_SPEED_KEY = STORE('texto');
+const QUICK_SLOT = 9;   // F6 / F9
 document.title = GAME.title;
 
 const canvas = document.getElementById('screen');
@@ -340,6 +343,32 @@ function b64decode(text) {
   return out;
 }
 
+function setMeta(n, bytes) {
+  const ptr = ex.mm_alloc(bytes.length);
+  new Uint8Array(ex.memory.buffer, ptr, bytes.length).set(bytes);
+  ex.mm_slot_meta_set(n);
+}
+
+// Datos del hueco que guarda el motor (sala y miniatura) mas la fecha, que
+// pone la pagina; el motor los ensena en la pantalla de partidas.
+function storeMeta(n) {
+  const len = ex.mm_slot_meta_len(n);
+  if (len === 0) return;
+  const d = new Date();
+  const two = (v) => String(v).padStart(2, '0');
+  const when = new TextEncoder().encode(`${two(d.getDate())}/${two(d.getMonth() + 1)} ${two(d.getHours())}:${two(d.getMinutes())}`);
+  const base = new Uint8Array(ex.memory.buffer, ex.mm_slot_meta_ptr(n), len).slice(0, 1 + 80 * 32);
+  const meta = new Uint8Array(base.length + when.length);
+  meta.set(base);
+  meta.set(when, base.length);
+  setMeta(n, meta);
+  try {
+    localStorage.setItem(META_KEY(n), b64encode(meta));
+  } catch {
+    // sin sitio: la partida importa mas que su miniatura
+  }
+}
+
 function restoreSlots() {
   for (let n = 0; n < NUM_SLOTS; n++) {
     const text = localStorage.getItem(SLOT_KEY(n));
@@ -349,6 +378,8 @@ function restoreSlots() {
       const ptr = ex.mm_alloc(blob.length);
       new Uint8Array(ex.memory.buffer, ptr, blob.length).set(blob);
       if (ex.mm_slot_set(n) === 0) slotGen[n] = ex.mm_slot_gen(n);
+      const meta = localStorage.getItem(META_KEY(n));
+      if (meta) setMeta(n, b64decode(meta));
     } catch (err) {
       console.warn('hueco ' + n + ' no restaurado', err);
     }
@@ -368,6 +399,7 @@ function syncSlots() {
     try {
       localStorage.setItem(SLOT_KEY(n), b64encode(blob));
       slotGen[n] = gen;
+      storeMeta(n);
     } catch (err) {
       setMsg('no se pudo guardar en el navegador (almacen lleno)');
       return;
@@ -391,6 +423,7 @@ function autosave() {
 
 function forgetAutosave() {
   localStorage.removeItem(SLOT_KEY(AUTOSAVE_SLOT));
+  localStorage.removeItem(META_KEY(AUTOSAVE_SLOT));
   slotGen[AUTOSAVE_SLOT] = ex.mm_slot_gen(AUTOSAVE_SLOT);   // que syncSlots no lo reescriba
 }
 
@@ -421,6 +454,7 @@ async function boot() {
   if (ex.mm_init() !== 0) throw new Error('mm_init: indice o cadena de recursos invalida');
 
   restoreSlots();
+  ex.mm_set_text_speed(Number(localStorage.getItem(TEXT_SPEED_KEY) ?? 1));
 
   const params = new URLSearchParams(location.search);
   const debugRoom = params.get('sala');
@@ -559,6 +593,7 @@ function installInput() {
     } else if (!longPress) {
       ex.mm_mouse_move(x, y);
       click(x, y, 1);
+      buzz();
     }
   }
 
@@ -575,6 +610,35 @@ function installInput() {
     longPress = true;
   });
 
+  // Rueda del raton: pasa el inventario (las teclas U / J del juego); con
+  // el menu abierto, mueve la seleccion.
+  let wheel = 0;
+  canvas.addEventListener('wheel', (e) => {
+    e.preventDefault();
+    wheel += e.deltaY;
+    if (Math.abs(wheel) < 40) return;
+    const down = wheel > 0;
+    wheel = 0;
+    ex.mm_key(ex.mm_ui_open() !== 0 ? (down ? 2 : 1) : (down ? 106 : 117));
+    pollUiActions();
+  }, { passive: false });
+
+  // En el ordenador, el juego se pausa al cambiar de ventana y sigue al
+  // volver (como la barra espaciadora).
+  let autoPaused = false;
+  if (!touchScreen) {
+    window.addEventListener('blur', () => {
+      if (ex.mm_paused() === 0 && ex.mm_ui_open() === 0) {
+        ex.mm_key(32);
+        autoPaused = true;
+      }
+    });
+    window.addEventListener('focus', () => {
+      if (autoPaused && ex.mm_paused() !== 0) ex.mm_key(32);
+      autoPaused = false;
+    });
+  }
+
   // Teclado: ESC salta escenas (o abre el menu); el resto se pasa como
   // ASCII.
   window.addEventListener('keydown', (e) => {
@@ -585,7 +649,7 @@ function installInput() {
     }
     if (ex.mm_ui_open() !== 0) {
       const code = { ArrowUp: 1, ArrowDown: 2, ArrowLeft: 3, ArrowRight: 4, Backspace: 8,
-        Enter: 13, Escape: 27, ' ': 32, F1: 315 }[e.key]
+        Enter: 13, Escape: 27, ' ': 32, Tab: 9, F1: 315 }[e.key]
         ?? (e.key.length === 1 ? e.key.toLowerCase().charCodeAt(0) : 0);
       if (code === 0) return;
       e.preventDefault();
@@ -615,6 +679,22 @@ function installInput() {
     if (e.key === 'Enter' && ex.mm_hotspot_click()) {
       e.preventDefault();
       ensureAudio();
+      return;
+    }
+    // Guardado y carga rapidos (hueco QUICK_SLOT).
+    if (e.key === 'F6' || e.key === 'F9') {
+      e.preventDefault();
+      if (e.key === 'F6') {
+        if (ex.mm_save_state(QUICK_SLOT) === 0) {
+          syncSlots();
+          setMsg('guardado rápido');
+        }
+      } else if (ex.mm_slot_len(QUICK_SLOT) > 0 && ex.mm_load_state(QUICK_SLOT) === 0) {
+        stopAllSounds();
+        setMsg('cargado el guardado rápido');
+      } else {
+        setMsg('no hay guardado rápido (F6 para guardar)');
+      }
       return;
     }
     let code = 0;
@@ -658,15 +738,18 @@ const games = (n) => n === 1 ? '1 partida' : n + ' partidas';
 function exportSaves() {
   syncSlots();
   const slots = {};
+  const meta = {};
   for (let n = 0; n < NUM_SLOTS; n++) {
     const text = localStorage.getItem(SLOT_KEY(n));
     if (text) slots[n] = text;
+    const m = localStorage.getItem(META_KEY(n));
+    if (text && m) meta[n] = m;
   }
   if (!Object.keys(slots).length) {
     setMsg('no hay partidas guardadas que exportar');
     return;
   }
-  const blob = new Blob([JSON.stringify({ format: EXPORT_FORMAT, version: 1, slots })], { type: 'application/json' });
+  const blob = new Blob([JSON.stringify({ format: EXPORT_FORMAT, version: 1, slots, meta })], { type: 'application/json' });
   const a = document.createElement('a');
   a.href = URL.createObjectURL(blob);
   a.download = (GAME.exportName || GAME.id + '-partidas') + '-' + new Date().toISOString().slice(0, 10) + '.json';
@@ -701,6 +784,18 @@ async function importSaves(file) {
     if (ex.mm_slot_set(n) !== 0) continue;
     localStorage.setItem(SLOT_KEY(n), text);
     slotGen[n] = ex.mm_slot_gen(n);
+    const m = data.meta && typeof data.meta[key] === 'string' ? data.meta[key] : null;
+    try {
+      if (m) {
+        setMeta(n, b64decode(m));
+        localStorage.setItem(META_KEY(n), m);
+      } else {
+        setMeta(n, new Uint8Array(0));
+        localStorage.removeItem(META_KEY(n));
+      }
+    } catch {
+      // miniatura rota: la partida vale igual
+    }
     count++;
   }
   setMsg(games(count) + ' importada' + (count === 1 ? '' : 's') + ' (Cargar para jugar)');
@@ -717,9 +812,17 @@ window.addEventListener('blur', releaseHints);
 // lo que depende del navegador y atiende sus peticiones.
 
 const CRT_KEY = STORE('crt');
-const UI_OPT = { sound: 0, music: 1, crt: 2, crtAvailable: 3, fastForward: 4, keyboard: 5 };
-const UI_ACTION = { sound: 1, music: 2, crt: 3, fastForward: 4, exportSaves: 5, importSaves: 6, newGame: 7 };
+const PIXEL_KEY = STORE('pixel');
+const VIBRATION_KEY = STORE('vibracion-no');
+const UI_OPT = { sound: 0, music: 1, crt: 2, crtAvailable: 3, fastForward: 4, keyboard: 5,
+  fullscreen: 6, fullscreenAvailable: 7, vibration: 8, touch: 9, pixel: 10 };
+const UI_ACTION = { sound: 1, music: 2, crt: 3, fastForward: 4, exportSaves: 5, importSaves: 6, newGame: 7,
+  fullscreen: 8, vibration: 9, pixel: 10, textSpeed: 11 };
 let crtOn = localStorage.getItem(CRT_KEY) === '1';
+let pixelOn = localStorage.getItem(PIXEL_KEY) === '1';
+let vibrationOn = localStorage.getItem(VIBRATION_KEY) !== '1';
+const touchScreen = navigator.maxTouchPoints > 0 || window.matchMedia('(pointer: coarse)').matches;
+const canVibrate = touchScreen && typeof navigator.vibrate === 'function';
 let keyboardSeen = false;
 
 function pushUiOptions() {
@@ -729,6 +832,38 @@ function pushUiOptions() {
   ex.mm_ui_set(UI_OPT.crtAvailable, view.hasCrt ? 1 : 0);
   ex.mm_ui_set(UI_OPT.fastForward, ffLatched ? 1 : 0);
   ex.mm_ui_set(UI_OPT.keyboard, keyboardSeen ? 1 : 0);
+  ex.mm_ui_set(UI_OPT.fullscreen, document.fullscreenElement ? 1 : 0);
+  ex.mm_ui_set(UI_OPT.fullscreenAvailable, document.fullscreenEnabled ? 1 : 0);
+  ex.mm_ui_set(UI_OPT.vibration, vibrationOn ? 1 : 0);
+  ex.mm_ui_set(UI_OPT.touch, canVibrate ? 1 : 0);
+  ex.mm_ui_set(UI_OPT.pixel, pixelOn ? 1 : 0);
+}
+
+// Pantalla completa (si el navegador la permite; en iPhone no).
+function toggleFullscreen() {
+  if (document.fullscreenElement) {
+    document.exitFullscreen().catch(() => {});
+  } else {
+    document.documentElement.requestFullscreen({ navigationUI: 'hide' })
+      .catch(() => setMsg('el navegador no deja poner pantalla completa'));
+  }
+}
+
+// Vibracion breve al tocar (solo pantallas tactiles).
+function buzz() {
+  if (canVibrate && vibrationOn) navigator.vibrate(8);
+}
+
+// Que la pantalla no se apague mientras se juega (escenas largas).
+let wakeLock = null;
+async function keepAwake() {
+  if (!('wakeLock' in navigator) || document.visibilityState !== 'visible' || wakeLock !== null) return;
+  try {
+    wakeLock = await navigator.wakeLock.request('screen');
+    wakeLock.addEventListener('release', () => { wakeLock = null; });
+  } catch {
+    wakeLock = null;
+  }
 }
 
 function pollUiActions() {
@@ -761,6 +896,22 @@ function pollUiActions() {
       case UI_ACTION.fastForward:
         ffLatched = !ffLatched;
         break;
+      case UI_ACTION.fullscreen:
+        toggleFullscreen();
+        break;
+      case UI_ACTION.vibration:
+        vibrationOn = !vibrationOn;
+        localStorage.setItem(VIBRATION_KEY, vibrationOn ? '0' : '1');
+        buzz();
+        break;
+      case UI_ACTION.textSpeed:
+        localStorage.setItem(TEXT_SPEED_KEY, String(ex.mm_text_speed()));
+        break;
+      case UI_ACTION.pixel:
+        pixelOn = !pixelOn;
+        localStorage.setItem(PIXEL_KEY, pixelOn ? '1' : '0');
+        view.setOptions({ pixel: pixelOn });
+        break;
       case UI_ACTION.exportSaves:
         exportSaves();
         break;
@@ -780,7 +931,10 @@ function pollUiActions() {
 }
 
 function installUi() {
-  view.setOptions({ crt: crtOn });
+  view.setOptions({ crt: crtOn, pixel: pixelOn });
+  document.addEventListener('fullscreenchange', pushUiOptions);
+  keepAwake();
+  document.addEventListener('visibilitychange', keepAwake);
   // Con raton fino (ordenador) se supone teclado: se ensena el "?".
   keyboardSeen = window.matchMedia('(pointer: fine)').matches;
   pushUiOptions();
@@ -789,6 +943,12 @@ function installUi() {
     if (fileInput.files.length) importSaves(fileInput.files[0]);
     fileInput.value = '';
   });
+}
+
+// Instalable como app y jugable sin conexion (sw.js). Solo en https o en
+// localhost, donde el navegador lo permite.
+if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) {
+  navigator.serviceWorker.register('sw.js').catch((err) => console.warn('sin modo sin conexion', err));
 }
 
 boot().catch((err) => {

@@ -29,6 +29,9 @@ const YELLOW: u8 = 14;
 const WHITE: u8 = 15;
 
 const LINE_H: i32 = 9;
+/// Pantalla de partidas: 3 x 3 casillas.
+const SAVE_COLS: usize = 3;
+const SAVE_CELLS: usize = 9;
 /// Teclas propias de la interfaz (ademas de ASCII, ESC = 27 y F1 = 315).
 pub const UI_KEY_UP: u16 = 1;
 pub const UI_KEY_DOWN: u16 = 2;
@@ -56,6 +59,12 @@ pub enum UiOption {
     CrtAvailable = 3,
     FastForward = 4,
     Keyboard = 5,
+    Fullscreen = 6,
+    FullscreenAvailable = 7,
+    Vibration = 8,
+    /// Pantalla tactil (para ofrecer la vibracion).
+    Touch = 9,
+    PixelPerfect = 10,
 }
 
 /// Peticiones a la pagina.
@@ -68,6 +77,11 @@ pub enum UiAction {
     ExportSaves = 5,
     ImportSaves = 6,
     NewGame = 7,
+    ToggleFullscreen = 8,
+    ToggleVibration = 9,
+    TogglePixelPerfect = 10,
+    /// La velocidad del texto ha cambiado (la pagina la recuerda).
+    TextSpeed = 11,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
@@ -79,6 +93,8 @@ pub enum Overlay {
     Kids,
     /// Deslizador de la maquina del tiempo (rewind.rs).
     Rewind,
+    /// Partidas con miniatura (guardar o cargar).
+    Saves,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -87,12 +103,17 @@ enum Item {
     SkipScene,
     SaveLoad,
     Rewind,
+    GameMenu,
     ShowObjects,
     Kids,
     FastForward,
     Sound,
     Music,
     Crt,
+    TextSpeed,
+    PixelPerfect,
+    Fullscreen,
+    Vibration,
     Export,
     Import,
     Help,
@@ -121,7 +142,9 @@ pub struct Ui {
     confirm_new: bool,
     /// Arrastrando el deslizador de retroceso.
     dragging: bool,
-    options: [bool; 6],
+    options: [bool; 11],
+    /// Pantalla de partidas: en modo guardar (si no, cargar).
+    saves_save: bool,
     actions: VecDeque<UiAction>,
     toast: Option<(Vec<u8>, u32)>,
 }
@@ -182,6 +205,7 @@ impl Engine {
             v.push((Item::SkipScene, b"Saltar escena".to_vec(), true));
         }
         v.push((Item::SaveLoad, b"Guardar o cargar".to_vec(), true));
+        v.push((Item::GameMenu, b"Menu del juego (F5)".to_vec(), true));
         v.push((Item::Rewind, b"Volver atras".to_vec(), self.rewind.can_rewind()));
         v.push((Item::ShowObjects, b"Ver objetos".to_vec(), self.user_put));
         if !self.profile.party.is_empty() {
@@ -196,6 +220,15 @@ impl Engine {
         v.push((Item::Music, yes_no("Musica", ui.opt(UiOption::Music)), true));
         if ui.opt(UiOption::CrtAvailable) {
             v.push((Item::Crt, yes_no("Efecto CRT", ui.opt(UiOption::Crt)), true));
+        }
+        let speed = ["lento", "normal", "rapido"][self.text_speed.min(2) as usize];
+        v.push((Item::TextSpeed, format!("Texto: {speed}").into_bytes(), true));
+        v.push((Item::PixelPerfect, yes_no("Pixel exacto", ui.opt(UiOption::PixelPerfect)), true));
+        if ui.opt(UiOption::FullscreenAvailable) {
+            v.push((Item::Fullscreen, yes_no("Pantalla completa", ui.opt(UiOption::Fullscreen)), true));
+        }
+        if ui.opt(UiOption::Touch) {
+            v.push((Item::Vibration, yes_no("Vibracion", ui.opt(UiOption::Vibration)), true));
         }
         v.push((Item::Export, b"Exportar partidas".to_vec(), true));
         v.push((Item::Import, b"Importar partidas".to_vec(), true));
@@ -242,8 +275,16 @@ impl Engine {
                 self.key_down(KEY_ESC);
             }
             Item::SaveLoad => {
+                self.open(Overlay::Saves);
+                self.ui.saves_save = false;
+            }
+            Item::GameMenu => {
                 close(self);
                 self.key_down(KEY_F5);
+            }
+            Item::TextSpeed => {
+                self.text_speed = (self.text_speed + 1) % 3;
+                self.ui.actions.push_back(UiAction::TextSpeed);
             }
             Item::Rewind => self.start_rewind(),
             Item::ShowObjects => {
@@ -256,6 +297,9 @@ impl Engine {
             Item::Sound => self.ui.actions.push_back(UiAction::ToggleSound),
             Item::Music => self.ui.actions.push_back(UiAction::ToggleMusic),
             Item::Crt => self.ui.actions.push_back(UiAction::ToggleCrt),
+            Item::PixelPerfect => self.ui.actions.push_back(UiAction::TogglePixelPerfect),
+            Item::Fullscreen => self.ui.actions.push_back(UiAction::ToggleFullscreen),
+            Item::Vibration => self.ui.actions.push_back(UiAction::ToggleVibration),
             Item::Export => {
                 close(self);
                 self.ui.actions.push_back(UiAction::ExportSaves);
@@ -271,6 +315,118 @@ impl Engine {
                 } else {
                     self.ui.confirm_new = true;
                 }
+            }
+        }
+    }
+
+    // --- partidas con miniatura ----------------------------------------------
+    // Nueve huecos: el autoguardado (hueco 0, solo para cargar) y los 1..8,
+    // que son los mismos que usa el menu del juego.
+
+    /// Recuadro, pestanas (cargar, guardar), casillas y boton Cerrar.
+    fn saves_layout(&self) -> (Rect, [Rect; 2], Vec<Rect>, Rect) {
+        let (w, h) = (SCREEN_W as i32, 200);
+        let top = ((self.layout.height - h) / 2).max(0);
+        let frame = Rect { left: 0, top, right: w, bottom: top + h };
+        let tab = |i: i32| Rect { left: 4 + i * 80, top: top + 2, right: 80 + i * 80, bottom: top + 14 };
+        let tabs = [tab(0), tab(1)];
+        let close_btn = Rect { left: w - 76, top: top + 2, right: w - 4, bottom: top + 14 };
+        let cells = (0..SAVE_CELLS as i32)
+            .map(|i| {
+                let (c, r) = (i % SAVE_COLS as i32, i / SAVE_COLS as i32);
+                let left = 4 + c * 104;
+                let top = top + 17 + r * 60;
+                Rect { left, top, right: left + 104, bottom: top + 59 }
+            })
+            .collect();
+        (frame, tabs, cells, close_btn)
+    }
+
+    fn saves_activate(&mut self, cell: usize) {
+        let slot = cell;
+        if self.ui.saves_save {
+            if slot == 0 {
+                self.toast(b"El autoguardado no se puede elegir");
+                return;
+            }
+            self.ui.overlay = Overlay::None;
+            if self.save_state(slot, false) {
+                self.toast(format!("Guardada en la partida {slot}").as_bytes());
+            }
+        } else {
+            if self.save_slots[slot].is_none() {
+                return;
+            }
+            self.ui.overlay = Overlay::None;
+            if self.load_state(slot, false) {
+                self.toast(if slot == 0 { b"Autoguardado cargado".to_vec() } else { format!("Partida {slot} cargada").into_bytes() }.as_slice());
+            } else {
+                self.toast(b"No se pudo cargar esa partida");
+            }
+        }
+    }
+
+    fn draw_saves(&self, screen: &mut Surface) {
+        let (frame, tabs, cells, close_btn) = self.saves_layout();
+        Self::draw_frame(screen, frame);
+        for (i, (r, label)) in tabs.iter().zip([&b"Cargar"[..], b"Guardar"]).enumerate() {
+            let on = (i == 1) == self.ui.saves_save;
+            Self::draw_frame(screen, *r);
+            let x = r.left + (r.right - r.left - self.text_width(label)) / 2;
+            self.text(screen, x, r.top + 2, label, if on { YELLOW } else { GREEN });
+        }
+        Self::draw_frame(screen, close_btn);
+        let x = close_btn.left + (close_btn.right - close_btn.left - self.text_width(b"Cerrar")) / 2;
+        self.text(screen, x, close_btn.top + 2, b"Cerrar", GREEN);
+
+        for (slot, r) in cells.iter().enumerate() {
+            let has = self.save_slots[slot].is_some();
+            let usable = if self.ui.saves_save { slot != 0 } else { has };
+            let sel = slot == self.ui.sel;
+            // Marco de la casilla: amarillo la elegida.
+            for x in r.left..r.right {
+                for y in [r.top, r.bottom - 1] {
+                    screen.put(x, y, if sel { YELLOW } else { DARK_GRAY });
+                }
+            }
+            for y in r.top..r.bottom {
+                for x in [r.left, r.right - 1] {
+                    screen.put(x, y, if sel { YELLOW } else { DARK_GRAY });
+                }
+            }
+            let (tx, ty) = (r.left + 12, r.top + 3);
+            let meta = &self.slot_meta[slot];
+            let thumb = crate::support::THUMB_W * crate::support::THUMB_H;
+            if has && meta.len() > thumb {
+                for y in 0..crate::support::THUMB_H {
+                    for x in 0..crate::support::THUMB_W {
+                        let c = meta[1 + y * crate::support::THUMB_W + x];
+                        screen.put(tx + x as i32, ty + y as i32, if usable { c } else { DARK_GRAY.min(c) });
+                    }
+                }
+            }
+            let color = if usable { GREEN } else { DARK_GRAY };
+            let name: Vec<u8> = if slot == 0 { b"Auto".to_vec() } else { format!("{slot}").into_bytes() };
+            self.text(screen, r.left + 3, r.top + 3, &name[..1], YELLOW);
+            if !has {
+                self.text(screen, tx + 24, ty + 12, b"vacia", DARK_GRAY);
+                if slot == 0 {
+                    self.text(screen, r.left + 4, r.top + 38, b"Autoguardado", DARK_GRAY);
+                }
+                continue;
+            }
+            let room = meta.first().copied().unwrap_or(0) as i32;
+            let mut place = (self.profile.room_name)(room).map(|n| n.to_string()).unwrap_or_else(|| format!("sala {room}"));
+            if slot == 0 {
+                place = format!("Auto: {place}");
+            }
+            let mut place = place.into_bytes();
+            place.truncate(12);
+            self.text(screen, r.left + 4, r.top + 38, &place, color);
+            if meta.len() > 1 + thumb {
+                let mut when = meta[1 + thumb..].to_vec();
+                when.truncate(12);
+                self.text(screen, r.left + 4, r.top + 47, &when, DARK_GRAY);
             }
         }
     }
@@ -431,6 +587,18 @@ impl Engine {
                 self.ui.overlay = Overlay::None;
                 true
             }
+            Overlay::Saves => {
+                let (frame, tabs, cells, close_btn) = self.saves_layout();
+                if let Some(i) = cells.iter().position(|r| r.contains(x, y)) {
+                    self.ui.sel = i;
+                    self.saves_activate(i);
+                } else if let Some(t) = tabs.iter().position(|r| r.contains(x, y)) {
+                    self.ui.saves_save = t == 1;
+                } else if close_btn.contains(x, y) || !frame.contains(x, y) {
+                    self.ui.overlay = Overlay::None;
+                }
+                true
+            }
             Overlay::Rewind => {
                 let (frame, (x0, x1, ty), cancel, ok) = self.rewind_layout();
                 if cancel.contains(x, y) {
@@ -488,6 +656,26 @@ impl Engine {
                     }
                     KEY_ESC => self.ui.overlay = Overlay::None,
                     KEY_F1 => self.open(Overlay::Help),
+                    _ => {}
+                }
+                true
+            }
+            Overlay::Saves => {
+                let n = SAVE_CELLS;
+                match code {
+                    UI_KEY_LEFT => self.ui.sel = (self.ui.sel + n - 1) % n,
+                    UI_KEY_RIGHT => self.ui.sel = (self.ui.sel + 1) % n,
+                    UI_KEY_UP => self.ui.sel = (self.ui.sel + n - SAVE_COLS) % n,
+                    UI_KEY_DOWN => self.ui.sel = (self.ui.sel + SAVE_COLS) % n,
+                    // Tab o G/C: cambiar entre guardar y cargar.
+                    9 => self.ui.saves_save = !self.ui.saves_save,
+                    0x67 => self.ui.saves_save = true,
+                    0x63 => self.ui.saves_save = false,
+                    KEY_ENTER | 32 => {
+                        let i = self.ui.sel.min(n - 1);
+                        self.saves_activate(i);
+                    }
+                    KEY_ESC => self.ui.overlay = Overlay::None,
                     _ => {}
                 }
                 true
@@ -591,6 +779,7 @@ impl Engine {
                 self.draw_text_panel(screen, title.as_bytes(), &lines);
             }
             Overlay::Rewind => self.draw_rewind(screen),
+            Overlay::Saves => self.draw_saves(screen),
         }
         if let Some((text, left)) = self.ui.toast.take() {
             if self.ui.overlay == Overlay::None {
@@ -726,13 +915,15 @@ fn help_lines() -> Vec<(Vec<u8>, u8)> {
         ("Verbos: Q W E R T / A S D F G", WHITE),
         ("        Z X C V B", WHITE),
         ("Inventario: I O K L, flechas U J", WHITE),
+        ("Rueda del raton: pasar inventario", WHITE),
         ("Mayus: ver letras y objetos", GREEN),
         ("Tab: elegir objeto  Enter: usarlo", GREEN),
         ("Retroceso: volver atras", WHITE),
         ("Ctrl (mantener): avance rapido", WHITE),
         ("Espacio: pausa", WHITE),
         ("Esc: saltar escena o abrir menu", GREEN),
-        ("F5: guardar y cargar  F1: ayuda", GREEN),
+        ("F5: menu del juego  F1: ayuda", GREEN),
+        ("F6: guardado rapido  F9: cargarlo", GREEN),
     ];
     rows.iter().map(|(s, c)| (s.as_bytes().to_vec(), *c)).collect()
 }

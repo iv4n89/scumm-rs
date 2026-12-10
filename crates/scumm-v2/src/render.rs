@@ -46,6 +46,13 @@ impl Engine {
         let mut screen = Surface::new(SCREEN_W as i32, self.layout.virtual_height());
         screen.data.fill(0);
         self.draw_room(&mut screen);
+        // Ultima vista de juego, para las miniaturas de las partidas.
+        if self.user_put && self.user_state & USERSTATE_IFACE_VERBS != 0 && !self.ui_open() && self.room != 0 {
+            let (a, b) = (MAIN_TOP as usize * SCREEN_W, (MAIN_TOP as usize + crate::support::VIEW_H) * SCREEN_W);
+            self.last_view.clear();
+            self.last_view.extend_from_slice(&screen.data[a..b]);
+            self.last_view_room = self.room as u8;
+        }
         self.draw_verb_screen(&mut screen);
         self.draw_assist(&mut screen);
         self.draw_ui_icons(&mut screen);

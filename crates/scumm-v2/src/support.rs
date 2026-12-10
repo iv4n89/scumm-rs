@@ -58,6 +58,11 @@ impl Default for Rng {
     }
 }
 
+/// Miniatura de partida: la sala (320x128) a 1/4.
+pub const VIEW_H: usize = 128;
+pub const THUMB_W: usize = 80;
+pub const THUMB_H: usize = 32;
+
 /// Numero de guion del script de entrada de sala (kScriptNumENCD).
 pub const SCRIPT_NUM_ENCD: i32 = 10002;
 /// Numero de guion del script de salida de sala (kScriptNumEXCD).
@@ -878,7 +883,22 @@ impl Engine {
         let blob = crate::save::serialize(self, from_script);
         self.save_slots[slot] = Some(blob);
         self.slot_writes[slot] = self.slot_writes[slot].wrapping_add(1);
+        self.slot_meta[slot] = self.make_slot_meta();
         true
+    }
+
+    /// Sala y miniatura (THUMB_W x THUMB_H, 1/4 de la sala) de la ultima
+    /// vista de juego.
+    pub fn make_slot_meta(&self) -> Vec<u8> {
+        let mut m = Vec::with_capacity(1 + THUMB_W * THUMB_H);
+        m.push(self.last_view_room);
+        let full = self.last_view.len() == SCREEN_W * VIEW_H;
+        for ty in 0..THUMB_H {
+            for tx in 0..THUMB_W {
+                m.push(if full { self.last_view[(ty * 4) * SCREEN_W + tx * 4] } else { 0 });
+            }
+        }
+        m
     }
 
     pub fn load_state(&mut self, slot: usize, from_script: bool) -> bool {
@@ -902,6 +922,8 @@ impl Engine {
         let game = std::mem::take(&mut self.game);
         let slots = std::mem::take(&mut self.save_slots);
         let writes = std::mem::take(&mut self.slot_writes);
+        let meta = std::mem::take(&mut self.slot_meta);
+        let (view, view_room, text_speed) = (std::mem::take(&mut self.last_view), self.last_view_room, self.text_speed);
         let costumes = std::mem::take(&mut self.costumes);
         let frame = self.frame;
         let layout = std::mem::take(&mut self.layout);
@@ -910,6 +932,10 @@ impl Engine {
         self.game = game;
         self.save_slots = slots;
         self.slot_writes = writes;
+        self.slot_meta = meta;
+        self.last_view = view;
+        self.last_view_room = view_room;
+        self.text_speed = text_speed;
         self.costumes = costumes;
         self.frame = frame;
         if let Some(index) = self.game.index.as_ref() {

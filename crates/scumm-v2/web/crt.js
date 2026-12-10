@@ -8,7 +8,7 @@
 // createView(canvas) devuelve:
 //   draw(rgba, h)         sube y pinta un fotograma RGBA de 320xh
 //   toLogical(cx, cy)     coordenadas de cliente -> pixel logico (o null)
-//   setOptions({crt})
+//   setOptions({crt, pixel})
 //   hasCrt                si hay WebGL (si no, crt no hace nada)
 'use strict';
 
@@ -83,7 +83,7 @@ void main() {
 }`;
 
 function createView(canvas) {
-  const opts = { crt: false };
+  const opts = { crt: false, pixel: false };
   let rect = { x: 0, y: 0, w: VIEW_W, h: VIEW_H };   // area de dibujo en px del lienzo
   let dpr = 1;
 
@@ -102,6 +102,12 @@ function createView(canvas) {
     if (h > ch) {
       h = ch;
       w = Math.round(h * aspect);
+    }
+    // Pixel exacto: escala entera, todos los pixeles del mismo tamano.
+    if (opts.pixel) {
+      const k = Math.max(1, Math.floor(Math.min(cw / VIEW_W, ch / VIEW_H)));
+      w = VIEW_W * k;
+      h = VIEW_H * k;
     }
     rect = { x: Math.floor((cw - w) / 2), y: Math.floor((ch - h) / 2), w, h };
   }

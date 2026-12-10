@@ -14,7 +14,10 @@ print(os.path.dirname(next(p["manifest_path"] for p in pkgs if p["name"] == "scu
 
 rm -rf dist
 mkdir -p dist
-cp "$engine"/web/index.html "$engine"/web/main.js "$engine"/web/crt.js dist/
+cp "$engine"/web/index.html "$engine"/web/main.js "$engine"/web/crt.js "$engine"/web/sw.js dist/
+# App instalable (opcional): manifiesto e iconos del port.
+if [ -f manifest.webmanifest ]; then cp manifest.webmanifest dist/; fi
+if [ -d icons ]; then cp -r icons dist/; fi
 cp game.js dist/
 cp target/wasm32-unknown-unknown/release/{{WASM}} dist/
 cp -r data dist/
